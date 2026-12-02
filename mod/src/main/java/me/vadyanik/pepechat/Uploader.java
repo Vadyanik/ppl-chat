@@ -214,6 +214,10 @@ public final class Uploader {
 		if (st != null && st.isJsonPrimitive()) {
 			standing = st.getAsString();
 		}
+		JsonElement mo = res.get("mods");
+		if (mo != null && mo.isJsonPrimitive()) {
+			TabFooter.setMods(mo.getAsInt());
+		}
 		JsonElement fo = res.get("feed");
 		if (fo != null && fo.isJsonPrimitive()) {
 			boolean on = fo.getAsBoolean();

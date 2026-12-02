@@ -43,6 +43,7 @@ public final class PepeChat implements ClientModInitializer {
 				active = false;
 				uploader.stop();
 			}
+			TabFooter.reset();
 			Capture.reset();
 		});
 		// /pepechat login <code>: links this Minecraft account to a browser on the site.

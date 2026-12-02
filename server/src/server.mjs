@@ -934,9 +934,9 @@ function changelog(from, latest) {
 	};
 	const parts = release.notes
 		.filter((n) => n.text && cmp(n.version, latest) <= 0 && (!from || cmp(n.version, from) > 0))
-		.slice(0, 5)
+		.slice(0, 10)
 		.map((n) => `${n.version}:\n${n.text}`);
-	return parts.length ? parts.join('\n\n').slice(0, 3000) : undefined;
+	return parts.length ? parts.join('\n\n').slice(0, 4000) : undefined;
 }
 
 /** The version a player's mod should nag about: silent releases only for players who opted in. */
@@ -1183,7 +1183,11 @@ const server = http.createServer(async (req, res) => {
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
 				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
-				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0 });
+				// players with the mod in this world, shown in the in-game tab list
+				let mods = 0;
+				const nowMs = Date.now();
+				for (const o of sessions.values()) if (o.world && o.world === s.world && nowMs - o.lastSeen < ONLINE_MS && userStatus(o.uuid) !== 'blocked') mods++;
+				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0, mods });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
