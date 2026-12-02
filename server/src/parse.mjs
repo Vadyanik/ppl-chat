@@ -18,6 +18,7 @@ const GADGETS = /^\W{0,3}\[Меню Гаджетов\]|Сундук с Прик�
 const PERSONAL = /^(?:\W{0,4})(?:Вы |Вам |Вас |Ваш|Твой |Тебе |У вас |\[Друзья\]|PepeLand • Друзья|● |○ |Страница \d+\/\d+)|• Был в сети|\[Удалить\]/;
 
 // Server-wide announcements that are safe to show even if only one player reported them.
+const BROADCAST = [/^\[PPL\d*\]/, /^\[Maintenance\]/];
 const PUBLIC_SYSTEM = [
 	/^\[PPL\d*\]/,
 	/^\[Maintenance\]/,
@@ -68,6 +69,8 @@ export function classify(text, json, reporterWorld) {
 		return { ch: 'local', world: reporterWorld || null, sender, senderUuid, key: 'm:' + flpm[1], publicNow: true };
 	}
 	if (PERSONAL.test(t) || GADGETS.test(t)) return null;
+	// server-wide announcements arrive in every world at once: one line, not tied to a world
+	if (BROADCAST.some((r) => r.test(t))) return { ch: 'system', world: null, sender: null, senderUuid: null, key: 'b:' + t, publicNow: true };
 	const publicNow = PUBLIC_SYSTEM.some((r) => r.test(t)) || (json != null && PUBLIC_TRANSLATE.test(json));
 	return { ch: 'system', world: reporterWorld || null, sender: null, senderUuid: null, key: 's:' + (reporterWorld || '') + ':' + t, publicNow };
 }

@@ -54,7 +54,7 @@ function filterParam() {
 function matches(m) {
 	if (m.ch === 'join' && !prefs.joins) return false;
 	if (state.selected.size) {
-		const globalish = m.ch === 'global' || m.ch === 'join' || (m.ch === 'track' && !m.world);
+		const globalish = m.ch === 'global' || m.ch === 'join' || ((m.ch === 'track' || m.ch === 'system') && !m.world);
 		const ok = globalish ? state.selected.has('g') : state.selected.has('w:' + m.world);
 		if (!ok) return false;
 	}

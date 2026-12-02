@@ -680,7 +680,7 @@ function queryMessages(params, admin) {
 	const f = (params.get('f') || '').split(',').filter(Boolean);
 	if (f.length) {
 		const parts = [];
-		if (f.includes('g')) parts.push("(m.ch IN ('global', 'join') OR (m.ch = 'track' AND m.world IS NULL))");
+		if (f.includes('g')) parts.push("(m.ch IN ('global', 'join') OR (m.ch IN ('track', 'system') AND m.world IS NULL))");
 		const ws = f.filter((x) => x.startsWith('w:')).map((x) => x.slice(2));
 		if (ws.length) {
 			parts.push(`(m.ch != 'global' AND m.world IN (${ws.map(() => '?').join(',')}))`);
