@@ -195,7 +195,7 @@ function stackKey(m) {
 
 /** Same text as the line right above: bump its "(xN)" instead of adding a line. */
 function stackOnto(line, m) {
-	if (!line || line.dataset.k !== stackKey(m)) return false;
+	if (!prefs.stack || !line || line.dataset.k !== stackKey(m)) return false;
 	const n = (+line.dataset.n || 1) + 1;
 	line.dataset.n = n;
 	let st = line.querySelector(':scope > .stack');
@@ -365,11 +365,50 @@ function renderOnline() {
 	const st = state.status;
 	const body = $('online-body');
 	body.textContent = '';
+	$('online-title').textContent = prefs.onlineMerged ? 'Онлайн' : 'Онлайн по мирам';
+	$('online-mode').textContent = 'Вид: ' + (prefs.onlineMerged ? 'Общий' : 'По мирам');
 	if (!st || !st.worlds.length) {
 		body.innerHTML = '<p class="untracked">Пока не известно ни одного мира</p>';
 		return;
 	}
 	const worlds = [...st.worlds].sort((a, b) => b.tracked - a.tracked);
+	const entry = (p, world) => {
+		const e = document.createElement('div');
+		e.className = 'entry';
+		if (world) e.title = world;
+		e.append(head(p.skin, p.name));
+		e._tips = renderInto(e, p.display || p.name);
+		return e;
+	};
+	if (prefs.onlineMerged) {
+		const tracked = worlds.filter((w) => w.tracked);
+		const players = tracked
+			.flatMap((w) => w.players.map((p) => [p, w.name]))
+			.sort((a, b) => a[0].name.localeCompare(b[0].name, 'en', { sensitivity: 'base' }));
+		const block = document.createElement('div');
+		block.className = 'world-block';
+		const title = document.createElement('div');
+		title.className = 'world-title';
+		title.innerHTML = `Все игроки <span class="n">(${players.length})</span>`;
+		block.append(title);
+		if (players.length) {
+			const list = document.createElement('div');
+			list.className = 'tablist';
+			for (const [p, world] of players) list.append(entry(p, world));
+			block.append(list);
+		}
+		const untracked = worlds.filter((w) => !w.tracked).map((w) => w.name);
+		if (untracked.length || !players.length) {
+			const u = document.createElement('div');
+			u.className = 'untracked';
+			u.textContent = untracked.length
+				? 'Не отслеживаются (нет игроков с модом): ' + untracked.join(', ')
+				: 'Сейчас никого не видно';
+			block.append(u);
+		}
+		body.append(block);
+		return;
+	}
 	for (const w of worlds) {
 		const block = document.createElement('div');
 		block.className = 'world-block';
@@ -385,14 +424,7 @@ function renderOnline() {
 		} else {
 			const list = document.createElement('div');
 			list.className = 'tablist';
-			for (const p of w.players) {
-				const e = document.createElement('div');
-				e.className = 'entry';
-				e.append(head(p.skin, p.name));
-				const tips = renderInto(e, p.display || p.name);
-				e._tips = tips;
-				list.append(e);
-			}
+			for (const p of w.players) list.append(entry(p));
 			block.append(list);
 		}
 		body.append(block);
@@ -418,6 +450,28 @@ function renderDownload() {
 }
 
 // ---------- settings ----------
+// on/off view preferences, stored per browser
+const PREF_DEFAULTS = { time: true, stack: true, onlineMerged: false };
+const prefs = {};
+for (const [k, def] of Object.entries(PREF_DEFAULTS)) {
+	let v = null;
+	try {
+		v = localStorage.getItem('pepechat.' + k);
+	} catch {}
+	prefs[k] = v === null ? def : v === '1';
+}
+function setPref(k, v) {
+	prefs[k] = v;
+	try {
+		localStorage.setItem('pepechat.' + k, v ? '1' : '0');
+	} catch {}
+	applyPrefs();
+}
+function applyPrefs() {
+	document.body.classList.toggle('no-time', !prefs.time);
+}
+applyPrefs();
+
 const EMOJI_PACKS = [
 	['twemoji9', 'Pixel Twemoji 9x'],
 	['twemoji18', 'Pixel Twemoji 18x'],
@@ -449,9 +503,28 @@ function showHidden() {
 function renderSettings() {
 	const cur = EMOJI_PACKS.find(([id]) => id === emojiPref());
 	$('opt-emoji').textContent = 'Эмодзи: ' + cur[1];
+	$('opt-time').textContent = 'Время сообщений: ' + (prefs.time ? 'Показывать' : 'Скрыть');
+	$('opt-stack').textContent = 'Объединять повторы (xN): ' + (prefs.stack ? 'Да' : 'Нет');
+	$('opt-online').textContent = 'Онлайн: ' + (prefs.onlineMerged ? 'Общий список' : 'По мирам');
 	$('opt-hidden').hidden = !account.admin;
 	$('opt-hidden').textContent = 'Скрытые сообщения: ' + (showHidden() ? 'Показывать' : 'Нет');
 }
+$('opt-time').onclick = () => {
+	setPref('time', !prefs.time);
+	renderSettings();
+};
+$('opt-stack').onclick = () => {
+	setPref('stack', !prefs.stack);
+	renderSettings();
+	reload();
+};
+const toggleOnlineMode = () => {
+	setPref('onlineMerged', !prefs.onlineMerged);
+	renderSettings();
+	if (!$('screen-online').hidden) renderOnline();
+};
+$('opt-online').onclick = toggleOnlineMode;
+$('online-mode').onclick = toggleOnlineMode;
 $('opt-hidden').onclick = () => {
 	try {
 		localStorage.setItem('pepechat.hidden', showHidden() ? '0' : '1');
@@ -597,6 +670,38 @@ function bindClose() {
 	}
 }
 bindClose();
+// Holding Tab shows the online list like in the game; a quick press still moves focus as usual.
+const TAB_HOLD_MS = 250;
+let tabTimer = null;
+let tabPeek = false;
+function endTabPeek() {
+	clearTimeout(tabTimer);
+	tabTimer = null;
+	if (!tabPeek) return;
+	tabPeek = false;
+	if (location.hash !== '#online') $('screen-online').hidden = true;
+}
+document.addEventListener('keydown', (e) => {
+	if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+	if (e.repeat) {
+		// don't cycle focus through the page while the key is held
+		if (tabTimer || tabPeek) e.preventDefault();
+		return;
+	}
+	if (location.hash) return; // another screen is open
+	clearTimeout(tabTimer);
+	tabTimer = setTimeout(() => {
+		tabTimer = null;
+		if (location.hash) return;
+		tabPeek = true;
+		$('screen-online').hidden = false;
+		renderOnline();
+	}, TAB_HOLD_MS);
+});
+document.addEventListener('keyup', (e) => {
+	if (e.key === 'Tab') endTabPeek();
+});
+window.addEventListener('blur', endTabPeek);
 document.addEventListener('keydown', (e) => {
 	if (e.key === 'Escape' && location.hash) {
 		history.pushState('', '', location.pathname + location.search);

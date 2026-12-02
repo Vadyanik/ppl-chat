@@ -325,6 +325,7 @@ a [data-tip] { cursor: pointer; }
 }
 .tablist .entry .head { margin-right: var(--px); vertical-align: 0; }
 .tablist .entry span { text-shadow: var(--px) var(--px) 0 var(--sh); }
+.no-time .line > .time { display: none; }
 .untracked { text-align: center; color: #555; --sh: #151515; }
 
 .dl-big { margin: calc(4 * var(--px)) auto calc(8 * var(--px)); display: flex; justify-content: center; }
