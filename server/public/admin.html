@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PepeChat — админ</title>
+<link rel="icon" href="/assets/icon.png">
+<link rel="stylesheet" href="/style.css">
+<style>
+	body { overflow: auto; }
+	.wrap { max-width: calc(520 * var(--px)); margin: 0 auto; padding: calc(8 * var(--px)); width: 100%; }
+	.login { display: flex; gap: calc(4 * var(--px)); margin: calc(8 * var(--px)) 0; }
+	table { width: 100%; border-collapse: collapse; background: rgba(0, 0, 0, .5); }
+	th, td { text-align: left; padding: var(--px) calc(4 * var(--px)); white-space: nowrap; text-shadow: var(--px) var(--px) 0 var(--sh); }
+	th { color: #ffff55; --sh: #3f3f15; font-weight: normal; }
+	tr:nth-child(even) td { background: rgba(255, 255, 255, .05); }
+	.on { color: #55ff55; --sh: #153f15; }
+	.off { color: #555; --sh: #151515; }
+	.gray { color: #aaa; --sh: #2a2a2a; }
+	.err { color: #ff5555; --sh: #3f1515; }
+	.scroll { overflow-x: auto; }
+	p { text-shadow: var(--px) var(--px) 0 var(--sh); }
+</style>
+</head>
+<body>
+<div class="wrap">
+	<h1 class="mc-title">PepeChat — игроки с модом</h1>
+	<div class="login" id="login">
+		<input class="mc-input" id="token" type="password" placeholder="Админ-токен" autocomplete="current-password">
+		<button class="mc-btn" id="go">Войти</button>
+	</div>
+	<p id="msg" class="gray"></p>
+	<div class="scroll"><table id="table" hidden>
+		<thead><tr><th></th><th>Ник</th><th>Мир</th><th>Версия</th><th>Сообщений</th><th>Был</th><th>Впервые</th></tr></thead>
+		<tbody id="rows"></tbody>
+	</table></div>
+</div>
+<script type="module">
+	import { head } from '/render.js';
+	const $ = (id) => document.getElementById(id);
+	const fmt = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+	let token = '';
+	try { token = localStorage.getItem('pepechat.admin') || ''; } catch {}
+
+	async function load() {
+		if (!token) return;
+		const res = await fetch('/api/admin/users', { headers: { Authorization: 'Bearer ' + token } });
+		if (res.status === 401) {
+			$('msg').className = 'err';
+			$('msg').textContent = 'Неверный токен';
+			$('login').hidden = false;
+			return;
+		}
+		const { users } = await res.json();
+		$('login').hidden = true;
+		$('table').hidden = false;
+		const online = users.filter((u) => u.online).length;
+		$('msg').className = 'gray';
+		$('msg').textContent = `Всего: ${users.length} · онлайн: ${online}`;
+		const rows = $('rows');
+		rows.textContent = '';
+		for (const u of users) {
+			const tr = document.createElement('tr');
+			const cells = [
+				'',
+				u.name,
+				u.online ? (u.world || '?') : '—',
+				u.version || '?',
+				String(u.msgs),
+				u.online ? 'сейчас' : fmt.format(u.last_seen),
+				fmt.format(u.first_seen),
+			];
+			cells.forEach((c, i) => {
+				const td = document.createElement('td');
+				if (i === 0) td.append(head(null, u.name));
+				else td.textContent = c;
+				if (i === 1 || i === 2) td.className = u.online ? 'on' : 'off';
+				else if (i > 2) td.className = 'gray';
+				tr.append(td);
+			});
+			rows.append(tr);
+		}
+	}
+
+	$('go').onclick = () => {
+		token = $('token').value.trim();
+		try { localStorage.setItem('pepechat.admin', token); } catch {}
+		load();
+	};
+	$('token').addEventListener('keydown', (e) => e.key === 'Enter' && $('go').click());
+	load();
+	setInterval(load, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+	"schemaVersion": 1,
+	"id": "pepechat",
+	"version": "${version}",
+	"name": "PepeChat",
+	"description": "Невидимый мод: пересылает публичный чат PepeLand на pepechat.vadyanik.me. Личные сообщения никуда не отправляются.",
+	"authors": ["vadyanik"],
+	"contact": {
+		"homepage": "https://pepechat.vadyanik.me",
+		"sources": "https://github.com/Vadyanik/ppl-chat"
+	},
+	"license": "MIT",
+	"icon": "assets/pepechat/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["me.vadyanik.pepechat.PepeChat"]
+	},
+	"mixins": [
+		{ "config": "pepechat.mixins.json", "environment": "client" }
+	],
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-lifecycle-events-v1": "*",
+		"fabric-networking-api-v1": "*"
+	}
+}

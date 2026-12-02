@@ -1,0 +1,12 @@
+{
+	"name": "pepechat-server",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"description": "Site and API for PepeChat",
+	"engines": { "node": ">=22.13" },
+	"scripts": {
+		"start": "node --disable-warning=ExperimentalWarning src/server.mjs",
+		"dev": "DEV_AUTH=1 node --disable-warning=ExperimentalWarning src/server.mjs"
+	}
+}

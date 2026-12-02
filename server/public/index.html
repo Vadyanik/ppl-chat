@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PepeChat</title>
+<meta name="description" content="Чат сервера PepeLand в реальном времени: глобальный чат и чаты всех миров.">
+<link rel="icon" href="/assets/icon.png">
+<link rel="preload" href="/assets/minecraft.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+	<div class="title-row">
+		<h1 class="mc-title">PepeChat</h1>
+		<div class="stats" id="stats"></div>
+		<div class="top-buttons">
+			<button class="mc-btn" id="btn-online">Онлайн</button>
+			<a class="mc-btn" id="btn-download" href="#download">Скачать мод</a>
+		</div>
+	</div>
+	<nav class="tabs" id="tabs" aria-label="Чаты"></nav>
+</header>
+
+<main class="chat-wrap">
+	<div class="banner" id="banner" hidden></div>
+	<div class="chat" id="chat">
+		<div class="loader" id="loader"></div>
+		<div class="lines" id="lines"></div>
+	</div>
+	<button class="mc-btn to-bottom" id="to-bottom" hidden>↓ Новые сообщения</button>
+</main>
+
+<footer class="bottom">
+	<div class="search">
+		<input class="mc-input" id="search" type="search" placeholder="Поиск по сообщениям или нику..." autocomplete="off" spellcheck="false">
+	</div>
+</footer>
+
+<div class="screen" id="screen-online" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small">Онлайн по мирам</h2>
+		<div class="sep"></div>
+		<div class="screen-body" id="online-body"></div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="screen" id="screen-download" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small">Мод PepeChat</h2>
+		<div class="sep"></div>
+		<div class="screen-body text" id="download-body"></div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="tooltip" id="tooltip" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
