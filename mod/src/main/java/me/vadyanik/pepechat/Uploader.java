@@ -79,6 +79,8 @@ public final class Uploader {
 	private boolean noticeShown;
 	private volatile String standing = "ok"; // trust status the site reports
 	private String standingShown = "ok";
+	private volatile boolean joinCounted; // the first auth of a connection counts as a server join
+	private volatile int loginHint; // join count to mention when suggesting a site login
 
 	private long lastFlush;
 	private long lastPresence;
@@ -90,6 +92,8 @@ public final class Uploader {
 	public void start() {
 		noticeShown = false;
 		standingShown = "ok";
+		joinCounted = false;
+		loginHint = 0;
 		generation.incrementAndGet();
 		queue.clear();
 		token = null;
@@ -143,6 +147,10 @@ public final class Uploader {
 			}
 			standingShown = standing;
 		}
+		if (loginHint > 0 && mc.player != null) {
+			LoginHint.show(mc, loginHint);
+			loginHint = 0;
+		}
 		if (pendingNotice != null && !noticeShown && mc.player != null) {
 			noticeShown = true;
 			Nag.show(mc, pendingNotice);
@@ -165,13 +173,19 @@ public final class Uploader {
 				body.addProperty("name", user.getName());
 				body.addProperty("serverId", serverId);
 				body.addProperty("version", PepeChat.VERSION);
+				body.addProperty("join", !joinCounted);
 				JsonObject res = post("/api/auth/verify", body, null, gen);
 				if (res == null || !res.has("token")) {
 					throw new IllegalStateException("verify failed");
 				}
 				if (gen == generation.get()) {
 					token = res.get("token").getAsString();
+					joinCounted = true;
 					readLatest(res);
+					JsonElement hint = res.get("loginHint");
+					if (hint != null && hint.isJsonPrimitive()) {
+						loginHint = hint.getAsInt();
+					}
 				}
 			} catch (Throwable t) {
 				PepeChat.LOG.info("[PepeChat] auth failed, retry later: {}", t.toString());

@@ -13,8 +13,6 @@ public final class Capture {
 	private static final Pattern DM = Pattern.compile("^.{0,16}?\\[[^\\]\\[]{0,48}(?:→|->|⇨|⟶|»)[^\\]\\[]{0,48}\\]");
 	/** Personal notices from the server that only this player sees. */
 	private static final Pattern PERSONAL = Pattern.compile("^(?:\\W{0,4})(?:Вы |Вам |Вас |Ваш|Ваше|Ваша|Ваши|Твой |Тебе |У вас |\\[Друзья\\]|PepeLand • Друзья|● |○ |Страница \\d+/\\d+)|• Был в сети|\\[Удалить\\]");
-	/** Join / leave spam: "[+] Nick" and "[-] Nick". */
-	private static final Pattern JOIN_LEAVE = Pattern.compile("^\\W{0,3}\\[[+-]\\]\\W{0,3}[A-Za-z0-9_]{1,20}$");
 
 	private static volatile String tabHeader = "";
 	private static volatile String tabFooter = "";
@@ -48,10 +46,8 @@ public final class Capture {
 		if (t.startsWith("✉") || DM.matcher(t).find()) {
 			return true;
 		}
-		if (PERSONAL.matcher(t).find()) {
-			return true;
-		}
-		return JOIN_LEAVE.matcher(t).matches();
+		// join/leave lines ("[+] Nick") are sent too: the site hides them unless the viewer turns them on
+		return PERSONAL.matcher(t).find();
 	}
 
 	public static void onTabList(Component header, Component footer) {
