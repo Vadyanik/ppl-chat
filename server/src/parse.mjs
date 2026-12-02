@@ -11,6 +11,8 @@ const GLOBAL_WORLD = /^\s*\[Мир: ([^\]]{1,40})\]\s*\[G\]/;
 const GLOBAL = /^\s*\[G\]/;
 const DM = /^.{0,16}?\[[^\][]{0,48}(?:→|->|⇨|⟶|»)[^\][]{0,48}\]/;
 const JOIN_LEAVE = /^\W{0,3}\[[+-]\]\W{0,3}[A-Za-z0-9_]{1,20}$/;
+// Mass kicks on restart/maintenance: one line per player, pure spam.
+const KICKED = / has been kicked from the game$|^\S+ был кикнут/;
 // Lobby gadget-chest spam: never stored or shown anywhere.
 const GADGETS = /^\W{0,3}\[Меню Гаджетов\]|Сундук с Приколами/;
 const PERSONAL = /^(?:\W{0,4})(?:Вы |Вам |Вас |Ваш|Твой |Тебе |У вас |\[Друзья\]|PepeLand • Друзья|● |○ |Страница \d+\/\d+)|• Был в сети|\[Удалить\]/;
@@ -19,9 +21,8 @@ const PERSONAL = /^(?:\W{0,4})(?:Вы |Вам |Вас |Ваш|Твой |Тебе
 const PUBLIC_SYSTEM = [
 	/^\[PPL\d*\]/,
 	/^\[Maintenance\]/,
-	/ has been kicked from the game$/,
 ];
-const PUBLIC_TRANSLATE = /"translate"\s*:\s*"(death\.|chat\.type\.advancement|multiplayer\.player\.left|multiplayer\.player\.joined)/;
+const PUBLIC_TRANSLATE = /"translate"\s*:\s*"(death\.|chat\.type\.advancement)/;
 
 export function normalizeText(text) {
 	return text.replace(/￼/g, '').replace(/\s+/g, ' ').trim();
@@ -34,7 +35,8 @@ export function normalizeText(text) {
 export function classify(text, json, reporterWorld) {
 	const t = normalizeText(text);
 	if (!t) return null;
-	if (t.startsWith('✉') || DM.test(t) || JOIN_LEAVE.test(t)) return null;
+	if (t.startsWith('✉') || DM.test(t) || JOIN_LEAVE.test(t) || KICKED.test(t)) return null;
+	if (json && /"translate"\s*:\s*"multiplayer\.(?:player\.(?:left|joined)|disconnect)/.test(json)) return null;
 	if (json && json.includes('commands.message.display')) return null;
 
 	const flpm = json && FLPM.exec(json);
