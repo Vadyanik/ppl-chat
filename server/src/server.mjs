@@ -68,7 +68,11 @@ const q = {
 	touchUser: db.prepare('UPDATE users SET last_seen = ?, msgs = msgs + ? WHERE uuid = ?'),
 	userByUuid: db.prepare('SELECT version, last_seen, num, silent_updates FROM users WHERE uuid = ?'),
 	setSilentUpdates: db.prepare('UPDATE users SET silent_updates = ? WHERE uuid = ?'),
+	getFeedWorlds: db.prepare('SELECT feed_worlds FROM users WHERE uuid = ?'),
+	setFeedWorlds: db.prepare('UPDATE users SET feed_worlds = ? WHERE uuid = ?'),
 	countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+	lastMsgId: db.prepare('SELECT MAX(id) AS id FROM messages'),
+	feed: db.prepare(`SELECT id, world, text, json FROM messages WHERE id > ? AND visible = 1 AND ch = 'local' AND world IN (SELECT value FROM json_each(?)) AND world != ? ORDER BY id LIMIT 50`),
 	allUsers: db.prepare('SELECT uuid, name, num, first_seen, last_seen, version, msgs, agree, mismatch, unconfirmed, status, status_manual FROM users ORDER BY last_seen DESC'),
 	upsertWorld: db.prepare(`INSERT INTO worlds (name, first_seen, last_seen) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen`),
@@ -899,6 +903,42 @@ function hourly() {
 // ---------- GitHub release ----------
 // A release whose notes contain "[silent]" is a silent update: the site offers it for download,
 // but mods are only told about the newest release that is not silent.
+// ---------- other worlds' chats in game ----------
+// Each mod user picks which other worlds' local chat their mod shows ("[Мир: X] [PC] ..."). None by default.
+const SHORT_NAMES = { 'Постройки #1': 'МП1', 'Постройки #2': 'МП2', 'Ресурсы #1': 'МР1', 'Ресурсы #2': 'МР2', 'Фермы': 'МФ', 'Торговля': 'ТЗ', 'Лобби': 'Лобби' };
+function feedWorlds(uuid) {
+	try {
+		const v = JSON.parse(q.getFeedWorlds.get(uuid)?.feed_worlds || '[]');
+		return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+function saveFeedWorlds(uuid, list) {
+	const known = new Set(q.allWorlds.all().map((w) => w.name));
+	q.setFeedWorlds.run(JSON.stringify([...new Set(list)].filter((w) => known.has(w))), uuid);
+}
+/** All worlds with on/off for this player, in tab order. */
+function feedChoice(uuid) {
+	const on = new Set(feedWorlds(uuid));
+	return q.allWorlds.all().map((w) => ({ name: w.name, label: SHORT_NAMES[w.name] || w.name, on: on.has(w.name) }));
+}
+
+/** What changed between the player's version and `latest`, as plain text for a hover. */
+function changelog(from, latest) {
+	if (!latest || !Array.isArray(release.notes)) return undefined;
+	const cmp = (a, b) => {
+		const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+		for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+		return 0;
+	};
+	const parts = release.notes
+		.filter((n) => n.text && cmp(n.version, latest) <= 0 && (!from || cmp(n.version, from) > 0))
+		.slice(0, 5)
+		.map((n) => `${n.version}:\n${n.text}`);
+	return parts.length ? parts.join('\n\n').slice(0, 3000) : undefined;
+}
+
 /** The version a player's mod should nag about: silent releases only for players who opted in. */
 function notifyVersion(uuid) {
 	if (release.notify === undefined || (uuid && q.userByUuid.get(uuid)?.silent_updates)) return release.version;
@@ -925,6 +965,8 @@ async function refreshRelease() {
 		page: r.html_url,
 		name: jar ? jar.name : null,
 		published: r.published_at,
+		// notes of recent releases, newest first, for the in-game changelog
+		notes: list.slice(0, 15).map((x) => ({ version: ver(x), text: String(x.body || '').replace(SILENT, '').trim().slice(0, 1500) })),
 	};
 	q.kvSet.run('release', JSON.stringify(release));
 }
@@ -1018,7 +1060,8 @@ const server = http.createServer(async (req, res) => {
 					const joins = q.countJoin.get(uuid)?.joins || 0;
 					if (joins % LOGIN_HINT_EVERY === 0 && !q.webLinked.get(uuid)) loginHint = joins;
 				}
-				return send(res, 200, { token, latest: notifyVersion(uuid), standing: userStatus(uuid), loginHint });
+				const latest = notifyVersion(uuid);
+				return send(res, 200, { token, latest, changelog: changelog(version, latest), standing: userStatus(uuid), loginHint, feed: feedWorlds(uuid).length > 0 });
 			}
 			if (p === '/api/web/login') {
 				if (limited(ip, 'weblogin', 20, 600_000)) return send(res, 429, { error: 'slow down' });
@@ -1056,7 +1099,8 @@ const server = http.createServer(async (req, res) => {
 				if (!w) return send(res, 401, { error: 'login' });
 				const body = await readJson(req, 1000);
 				if (typeof body.silentUpdates === 'boolean') q.setSilentUpdates.run(body.silentUpdates ? 1 : 0, w.uuid);
-				return send(res, 200, { silentUpdates: !!q.userByUuid.get(w.uuid)?.silent_updates });
+				if (Array.isArray(body.feedWorlds)) saveFeedWorlds(w.uuid, body.feedWorlds.filter((x) => typeof x === 'string').slice(0, 50));
+				return send(res, 200, { silentUpdates: !!q.userByUuid.get(w.uuid)?.silent_updates, feedWorlds: feedChoice(w.uuid) });
 			}
 			if (p === '/api/web/logout') {
 				const t = cookies(req).pc_session;
@@ -1082,6 +1126,28 @@ const server = http.createServer(async (req, res) => {
 			}
 			const s = session(req);
 			if (!s) return send(res, 401, { error: 'auth' });
+			// Local chat of the other worlds, for mods that show it in game. The first call only
+			// returns where the feed ends, so nobody gets a flood of old messages.
+			if (p === '/api/feed') {
+				const body = await readJson(req, 1000);
+				const after = Math.max(0, Math.floor(+body.after || 0));
+				if (!after || !feedWorlds(s.uuid).length) return send(res, 200, { last: q.lastMsgId.get()?.id || 0, messages: [] });
+				const rows = q.feed.all(after, JSON.stringify(feedWorlds(s.uuid)), s.world || '');
+				return send(res, 200, { last: rows.length ? rows[rows.length - 1].id : after, messages: rows.map((r) => ({ id: r.id, world: r.world, text: r.text, json: r.json })) });
+			}
+			if (p === '/api/feed/worlds') {
+				const body = await readJson(req, 2000);
+				const cur = feedWorlds(s.uuid);
+				if (body.all === true) saveFeedWorlds(s.uuid, q.allWorlds.all().map((w) => w.name));
+				else if (body.none === true) saveFeedWorlds(s.uuid, []);
+				else if (typeof body.toggle === 'string') {
+					const name = body.toggle.trim();
+					// the in-game list uses short names, accept both
+					const w = q.allWorlds.all().find((x) => x.name === name || SHORT_NAMES[x.name] === name)?.name;
+					if (w) saveFeedWorlds(s.uuid, cur.includes(w) ? cur.filter((x) => x !== w) : [...cur, w]);
+				}
+				return send(res, 200, { worlds: feedChoice(s.uuid), current: s.world || null });
+			}
 			if (p === '/api/link') {
 				const body = await readJson(req, 2000);
 				const code = String(body.code || '').toUpperCase().replace(/^PC-/, '');
@@ -1117,7 +1183,7 @@ const server = http.createServer(async (req, res) => {
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
 				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
-				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0 });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
@@ -1155,7 +1221,7 @@ const server = http.createServer(async (req, res) => {
 			const u = q.userByUuid.get(w.uuid);
 			const published = Date.parse(release.published || '') || 0;
 			const upToDate = !!(u && release.version && u.version === release.version && u.last_seen >= published);
-			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, silentUpdates: !!u?.silent_updates, hasMod: !!u, upToDate });
+			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, silentUpdates: !!u?.silent_updates, feedWorlds: u ? feedChoice(w.uuid) : null, hasMod: !!u, upToDate });
 		}
 		if (p === '/api/me/stats') {
 			const w = webSession(req);

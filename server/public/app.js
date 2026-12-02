@@ -90,17 +90,12 @@ function renderTabs() {
 		const box = document.createElement('span');
 		box.className = 'box';
 		b.append(box);
-		if (mods !== undefined) {
-			// grey square: nobody with the mod; green number: how many are there
+		if (mods > 0) {
+			// green number: how many players with the mod are there; nothing when nobody is
 			const d = document.createElement('i');
-			if (mods > 0) {
-				d.className = 'mods';
-				d.textContent = mods;
-				d.title = 'Отслеживается: игроков с модом — ' + mods;
-			} else {
-				d.className = 'dot';
-				d.title = 'Не отслеживается: сейчас здесь нет игроков с модом';
-			}
+			d.className = 'mods';
+			d.textContent = mods;
+			d.title = 'Отслеживается: игроков с модом — ' + mods;
 			b.append(d);
 		}
 		b.append(label);
@@ -514,6 +509,7 @@ function renderSettings() {
 	$('opt-silent').textContent = account.name
 		? 'Напоминать о тихих версиях: ' + (account.silentUpdates ? 'Да' : 'Нет')
 		: 'Войди, чтобы настроить уведомления мода';
+	renderFeedWorlds();
 	$('opt-names').textContent = 'Названия миров: ' + (prefs.longNames ? 'Полные' : 'Короткие (МП1, МР1...)');
 	$('opt-joins').textContent = 'Входы и выходы игроков: ' + (prefs.joins ? 'Показывать' : 'Скрыть');
 	$('opt-online').textContent = 'Онлайн: ' + (prefs.onlineMerged ? 'Общий список' : 'По мирам');
@@ -524,6 +520,33 @@ $('opt-time').onclick = () => {
 	setPref('time', !prefs.time);
 	renderSettings();
 };
+function renderFeedWorlds() {
+	const box = $('opt-feed');
+	box.textContent = '';
+	if (!account.name) {
+		box.innerHTML = '<span class="gray">Войди на сайте, чтобы выбрать миры</span>';
+		return;
+	}
+	if (!account.feedWorlds) {
+		box.innerHTML = '<span class="gray">Это работает только с модом PepeChat: сайт ещё не видел его на твоём аккаунте</span>';
+		return;
+	}
+	for (const w of account.feedWorlds) {
+		const b = document.createElement('button');
+		b.className = 'mc-btn' + (w.on ? ' on' : '');
+		b.textContent = (w.on ? '✔ ' : '') + wname(w.name);
+		b.title = w.name + (w.on ? ' — включён' : ' — выключен');
+		b.onclick = async () => {
+			const list = account.feedWorlds.filter((x) => (x.name === w.name ? !x.on : x.on)).map((x) => x.name);
+			try {
+				const r = await fetch('/api/me/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ feedWorlds: list }) });
+				if (r.ok) account.feedWorlds = (await r.json()).feedWorlds;
+			} catch {}
+			renderFeedWorlds();
+		};
+		box.append(b);
+	}
+}
 $('opt-silent').onclick = async () => {
 	if (!account.name) return (location.hash = '#account');
 	try {
@@ -581,6 +604,7 @@ async function loadMe() {
 		account.name = me.name;
 		account.num = me.num || null;
 		account.silentUpdates = !!me.silentUpdates;
+		account.feedWorlds = me.feedWorlds || null;
 		account.admin = !!me.admin;
 		account.upToDate = !!me.upToDate;
 		account.pending = me.pending || null;

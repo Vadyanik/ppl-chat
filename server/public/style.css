@@ -328,6 +328,9 @@ a [data-tip] { cursor: pointer; }
 .no-time .line > .time { display: none; }
 .set-group { display: flex; flex-direction: column; align-items: center; gap: calc(3 * var(--px)); margin: 0 auto calc(8 * var(--px)); max-width: calc(300 * var(--px)); }
 .set-group[hidden] { display: none; }
+.feed-worlds { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(2 * var(--px)); }
+.feed-worlds .mc-btn { min-width: calc(44 * var(--px)); }
+.feed-worlds .mc-btn.on { color: #55ff55; --sh: #153f15; }
 .set-group h3 { font-weight: normal; font-size: inherit; margin: 0 0 var(--px); align-self: flex-start; color: #ffff55; --sh: #3f3f15; text-shadow: var(--px) var(--px) 0 var(--sh); }
 .set-group .mc-btn.wide { width: 100%; }
 .screen-body.text .set-group p { margin: var(--px) 0 0; }
