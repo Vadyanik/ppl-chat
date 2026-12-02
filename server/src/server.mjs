@@ -222,6 +222,7 @@ function ingest(s, body) {
 			const world = cleanWorld(m.world) || s.world;
 			const c = classify(text, json, world);
 			if (!c) continue;
+			if (chatLogin(c, text, s)) continue;
 			for (const [name, url] of skinsFromJson(json)) q.upsertSkin.run(name.toLowerCase(), name, url, now);
 			json = slimJson(json);
 			const age = Math.min(Math.max(clientNow - (typeof m.t === 'number' ? m.t : clientNow), 0), 300_000);
@@ -379,7 +380,60 @@ function pendingFor(req) {
 	const n = cookies(req).pc_pending;
 	const p = n && pendingLogins.get(n);
 	if (!p || p.expires < Date.now()) return null;
-	return { code: 'PC-' + p.code, name: p.name, expires: p.expires };
+	return { code: 'PC-' + p.code, chatCode: p.chatCode, worlds: watchedWorlds(), name: p.name, expires: p.expires };
+}
+
+// Login without the mod: the player writes a random, natural-looking phrase in a chat that someone
+// with the mod sees, and that mod reports it. The line is not stored. Admin accounts can't log in this way.
+const PHRASE = {
+	open: ['ребят', 'народ', 'слушайте', 'кстати', 'хм', 'эй', 'люди', 'так', 'ну что', 'вопрос', 'парни', 'короче'],
+	ask: ['кто-нибудь видел', 'никто не видел', 'где можно найти', 'кто-нибудь находил', 'кто встречал', 'кто может показать', 'кто-нибудь продаёт', 'кто знает где искать'],
+	obj: ['розовую овцу', 'синего аксолотля', 'говорящего жителя', 'зелёную ламу', 'старого крипера', 'маленького зомби в шлеме', 'белую лису', 'грустного слизня',
+		'летучую мышь в кепке', 'золотую черепаху', 'рыжую кошку', 'пчелу с цветком', 'сломанный портал', 'забытый сундук', 'кривую башню', 'заброшенную шахту',
+		'огромный гриб', 'светящийся кактус', 'деревню без жителей', 'фиолетового паука', 'снежного голема в тыкве', 'панду с бамбуком', 'ведьму на лодке', 'лошадь в броне'],
+	place: ['у спавна', 'возле рынка', 'за лесом', 'у реки', 'в пустыне', 'на болоте', 'около моста', 'в горах', 'у старой фермы', 'в джунглях', 'под мостом',
+		'на краю карты', 'возле озера', 'у маяка', 'в снегах', 'около деревни'],
+};
+const pick = (a) => a[crypto.randomInt(a.length)];
+const normPhrase = (t) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
+function chatPhrase() {
+	for (;;) {
+		const p = `${pick(PHRASE.open)}, ${pick(PHRASE.ask)} ${pick(PHRASE.obj)} ${pick(PHRASE.place)}?`;
+		const n = normPhrase(p);
+		if (![...pendingLogins.values()].some((x) => x.chatNorm === n)) return p;
+	}
+}
+/** @returns true when the line was a login phrase (then it must not be stored). */
+function chatLogin(c, text, reporter) {
+	if (!c.sender || !c.senderUuid || (c.ch !== 'local' && c.ch !== 'global')) return false;
+	const i = text.indexOf(c.sender + ': ');
+	if (i < 0) return false;
+	const said = normPhrase(text.slice(i + c.sender.length + 2));
+	const lc = c.sender.toLowerCase();
+	const now = Date.now();
+	for (const p of pendingLogins.values()) {
+		if (p.chatNorm !== said || p.name_lc !== lc || p.expires < now) continue;
+		if (!p.done && !ADMIN_UUIDS.has(c.senderUuid.toLowerCase())) {
+			const st = userStatus(reporter.uuid);
+			if (st !== 'suspect' && st !== 'blocked') {
+				p.done = { uuid: c.senderUuid.toLowerCase(), name: c.sender };
+				log(`chat login: ${c.sender} (seen by ${reporter.name})`);
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+/** Worlds where someone with the mod is right now, most mod users first. */
+function watchedWorlds() {
+	const now = Date.now();
+	const n = new Map();
+	for (const s of sessions.values()) {
+		if (!s.world || now - s.lastSeen > ONLINE_MS || userStatus(s.uuid) === 'blocked') continue;
+		n.set(s.world, (n.get(s.world) || 0) + 1);
+	}
+	return [...n].sort((a, b) => b[1] - a[1]).map(([w]) => w);
 }
 
 function confirmLogin(code, uuid, name) {
@@ -974,8 +1028,9 @@ const server = http.createServer(async (req, res) => {
 				let code = '';
 				for (const b of crypto.randomBytes(6)) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
 				const nonce = crypto.randomBytes(24).toString('hex');
-				pendingLogins.set(nonce, { code, name, name_lc: name.toLowerCase(), expires: Date.now() + LOGIN_TTL, done: null });
-				return send(res, 200, { code: 'PC-' + code, expires: Date.now() + LOGIN_TTL }, {
+				const cc = chatPhrase();
+				pendingLogins.set(nonce, { code, chatCode: cc, chatNorm: normPhrase(cc), name, name_lc: name.toLowerCase(), expires: Date.now() + LOGIN_TTL, done: null });
+				return send(res, 200, { code: 'PC-' + code, chatCode: cc, worlds: watchedWorlds(), expires: Date.now() + LOGIN_TTL }, {
 					'Set-Cookie': `pc_pending=${nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${SECURE}`,
 				});
 			}
@@ -983,7 +1038,7 @@ const server = http.createServer(async (req, res) => {
 				const n = cookies(req).pc_pending;
 				const pl = n && pendingLogins.get(n);
 				if (!pl || pl.expires < Date.now()) return send(res, 200, { state: 'expired' });
-				if (!pl.done) return send(res, 200, { state: 'waiting' });
+				if (!pl.done) return send(res, 200, { state: 'waiting', worlds: watchedWorlds() });
 				pendingLogins.delete(n);
 				const token = crypto.randomBytes(32).toString('hex');
 				const now = Date.now();

@@ -597,6 +597,10 @@ function startPoll() {
 	account.poll = setInterval(async () => {
 		try {
 			const r = await fetch('/api/web/poll', { method: 'POST' }).then((x) => x.json());
+			if (r.worlds && account.pending) {
+				account.pending.worlds = r.worlds;
+				renderChatWorlds();
+			}
 			if (r.state === 'ok') {
 				clearInterval(account.poll);
 				account.pending = null;
@@ -609,6 +613,14 @@ function startPoll() {
 			}
 		} catch {}
 	}, 2000);
+}
+
+function renderChatWorlds() {
+	const el = $('chat-worlds');
+	if (!el || !account.pending) return;
+	const ws = account.pending.worlds || [];
+	el.textContent = ws.length ? ws.map(wname).join(', ') : 'сейчас нигде — подожди, пока кто-то с модом зайдёт на сервер';
+	el.className = 'center ' + (ws.length ? 'green' : 'gray');
 }
 
 async function renderAccount() {
@@ -629,7 +641,7 @@ async function renderAccount() {
 				const r = await fetch('/api/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
 				if (!r.ok) return;
 				const j = await r.json();
-				account.pending = { code: j.code, name, expires: j.expires };
+				account.pending = { code: j.code, chatCode: j.chatCode, worlds: j.worlds || [], name, expires: j.expires };
 				startPoll();
 				renderAccount();
 			};
@@ -646,7 +658,25 @@ async function renderAccount() {
 			<div class="code">${esc(pd.code)}</div>
 			<p>Зайди на PepeLand с аккаунта <span class="green">${esc(pd.name)}</span> и введи в чат:<br><span class="cmd">/pepechat login ${esc(pd.code)}</span></p>
 			<p class="gray">Это команда мода PepeChat: в чат сервера она не отправляется. Мода нет? <a class="green" href="#download">Скачай его</a>.</p>
-			<p class="center gray" id="login-left"></p>`;
+			<p class="center gray" id="login-left"></p>
+			${pd.chatCode ? `<div class="chat-login">
+				<p class="center"><button class="mc-btn" id="chat-login-toggle">Нет мода? Войти через чат</button></p>
+				<div id="chat-login" hidden>
+					<p class="yellow">Это запасной способ, и мы очень просим им не пользоваться без нужды: он немного засоряет чат сервера. Лучше <a class="green" href="#download">скачай мод</a> и войди командой выше — так правильно и надёжно.</p>
+					<p>Если всё же без мода: зайди в любой из этих миров и напиши в чат с ника <span class="green">${esc(pd.name)}</span> вот это сообщение (регистр и знаки препинания не важны):</p>
+					<div class="phrase">${esc(pd.chatCode)}</div>
+					<p>Игроки с модом сейчас есть в мирах:</p>
+					<p class="center green" id="chat-worlds"></p>
+					<p class="gray">Сообщение должен увидеть кто-то с модом, поэтому подходит только мир из списка (или глобальный чат). На сайте это сообщение не появится.</p>
+				</div>
+			</div>` : ''}`;
+		if (pd.chatCode) {
+			$('chat-login-toggle').onclick = () => {
+				$('chat-login').hidden = false;
+				$('chat-login-toggle').hidden = true;
+			};
+			renderChatWorlds();
+		}
 		const tick = () => {
 			const left = Math.max(0, pd.expires - Date.now());
 			const el = $('login-left');

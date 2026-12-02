@@ -388,6 +388,7 @@ a [data-tip] { cursor: pointer; }
 	margin: calc(4 * var(--px)) 0 calc(8 * var(--px));
 	user-select: all;
 }
+.phrase { text-align: center; color: #ffffff; margin: calc(4 * var(--px)) 0 calc(8 * var(--px)); user-select: all; padding: calc(3 * var(--px)); background: rgba(0, 0, 0, .4); }
 .cmd { color: #55ffff; --sh: #153f3f; user-select: all; }
 .me { display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--px)); margin-bottom: calc(8 * var(--px)); }
 .hist { max-width: calc(480 * var(--px)); margin: 0 auto; }
