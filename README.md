@@ -1,4 +1,4 @@
-<img src="server/public/assets/icon.png" width="64" height="64" alt="">
+<img src="branding/logo-1024.png" width="96" height="96" alt="">
 
 # PepeChat
 

@@ -511,7 +511,9 @@ async function renderAccount() {
 				renderAccount();
 			};
 			$('login-go').onclick = go;
-			$('login-name').onkeydown = (e) => e.key === 'Enter' && go();
+			$('login-name').addEventListener('keydown', (e) => {
+				if (e.key === 'Enter') go();
+			});
 			$('login-name').focus();
 			return;
 		}
