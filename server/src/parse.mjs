@@ -65,6 +65,10 @@ export function classify(text, json, reporterWorld) {
 			hasWorldPrefix: !!gw,
 		};
 	}
+	if (flpm && !sender) {
+		// plugin lines (custom death messages and the like) carry the id but have no author
+		return { ch: 'system', world: reporterWorld || null, sender: null, senderUuid: null, key: 'm:' + flpm[1], publicNow: true };
+	}
 	if (flpm) {
 		return { ch: 'local', world: reporterWorld || null, sender, senderUuid, key: 'm:' + flpm[1], publicNow: true };
 	}
