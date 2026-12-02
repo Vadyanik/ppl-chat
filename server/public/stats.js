@@ -99,14 +99,14 @@ export async function renderStats(body, status) {
 	const fmt1 = (x) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10).toLocaleString('ru-RU');
 	const rates = (st.rates || []).filter((r) => r.hours > 0).sort((a, b) => b.perHour - a.perHour);
 	wrap.querySelector('#rates-table').innerHTML =
-		'<span class="yellow">Чат</span><span class="yellow v">Сообщений в час</span><span class="gray v">На игрока</span><span class="gray v">Онлайн</span><span class="gray v">Записано</span>' +
+		'<span class="yellow">Чат</span><span class="yellow v">Сообщений в час</span><span class="yellow v">Всего</span><span class="gray v">На игрока</span><span class="gray v">Онлайн</span><span class="gray v">Записано</span>' +
 		rates.map((r) => {
 			const few = r.hours < 1;
 			const cls = few ? ' class="dim"' : '';
 			const name = r.global ? 'Глобальный' : wname(r.name);
 			const tip = few ? ' title="Записано меньше часа — цифры пока неточные"' : '';
 			const sub = few ? ' dim' : ' gray';
-			return `<span${cls}${tip}>${esc(name)}</span><span class="v main${few ? ' dim' : ''}">${fmt1(r.perHour)}</span><span class="v${sub}" title="Сообщений в час на одного игрока в этом мире">${fmt1(r.perPlayerHour)}</span><span class="v${sub}" title="Средний онлайн, пока мир записывался">${r.global ? '—' : fmt1(r.avgOnline)}</span><span class="v${sub}">${fmt1(r.hours)} ч</span>`;
+			return `<span${cls}${tip}>${esc(name)}</span><span class="v main${few ? ' dim' : ''}">${fmt1(r.perHour)}</span><span class="v${few ? ' dim' : ''}" title="Всего сообщений в этом чате за всю историю">${num(r.total ?? r.messages)}</span><span class="v${sub}" title="Сообщений в час на одного игрока в этом мире">${fmt1(r.perPlayerHour)}</span><span class="v${sub}" title="Средний онлайн, пока мир записывался">${r.global ? '—' : fmt1(r.avgOnline)}</span><span class="v${sub}">${fmt1(r.hours)} ч</span>`;
 		}).join('');
 
 	for (const el of wrap.querySelectorAll('.word')) el.onclick = () => go(el.dataset.w);

@@ -930,10 +930,10 @@ function chatRates() {
 	const all = merge(cov.map((c) => [c.start, c.end]));
 	let allPms = 0;
 	for (const v of playerMs.values()) allPms += v;
-	out.push({ ...row('global', dur(all), msgs.filter((m) => m.ch === 'global' && inside(all, m.ts)).length, allPms), global: true });
+	out.push({ ...row('global', dur(all), msgs.filter((m) => m.ch === 'global' && inside(all, m.ts)).length, allPms), global: true, total: msgs.filter((m) => m.ch === 'global').length });
 	for (const w of q.allWorlds.all()) {
 		const iv = merge(byWorld.get(w.name) || []);
-		out.push(row(w.name, dur(iv), msgs.filter((m) => m.ch === 'local' && m.world === w.name && inside(iv, m.ts)).length, playerMs.get(w.name) || 0));
+		out.push({ ...row(w.name, dur(iv), msgs.filter((m) => m.ch === 'local' && m.world === w.name && inside(iv, m.ts)).length, playerMs.get(w.name) || 0), total: msgs.filter((m) => m.ch === 'local' && m.world === w.name).length });
 	}
 	return out;
 }
