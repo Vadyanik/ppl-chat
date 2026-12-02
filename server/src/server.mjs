@@ -148,6 +148,18 @@ function cleanWorld(w) {
 	return w || null;
 }
 
+/** The PepeLand tab header has a line like "Мир: Ресурсы #2". */
+function worldFromHeader(h) {
+	for (const line of h.split('\n')) {
+		const i = line.indexOf('Мир:');
+		if (i >= 0) {
+			const w = cleanWorld(line.slice(i + 4));
+			if (w) return w;
+		}
+	}
+	return null;
+}
+
 function broadcast(event, data) {
 	const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 	for (const res of sse) res.write(payload);
@@ -920,7 +932,8 @@ const server = http.createServer(async (req, res) => {
 			if (p === '/api/presence') {
 				const body = await readJson(req);
 				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: release.version, standing: 'blocked' });
-				const w = cleanWorld(body.world);
+				// the world is read from the tab-list header here, not trusted from the client
+				const w = worldFromHeader(str(body.header, 4000) || '') || worldFromHeader(str(body.footer, 4000) || '') || cleanWorld(body.world);
 				if (w) {
 					s.world = w;
 					q.upsertWorld.run(w, s.lastSeen, s.lastSeen);
