@@ -130,7 +130,7 @@ export function startTelegram({ token, site, log, kv, getStatus, getStats, getTo
 
 	function onlineText() {
 		const st = getStatus();
-		const out = [`👥 Мод установлен у <b>${num(st.modUsers)}</b>, сейчас онлайн с модом: <b>${num(st.modOnline)}</b>`, ''];
+		const out = [`👥 Мод установлен у <b>${num(st.modUsers)}</b>, сейчас онлайн с модом: <b>${num(st.modOnline)}</b>`, `👀 Смотрят сайт: <b>${num(st.viewers)}</b>`, ''];
 		if (!st.globalTracked) out.push('Сейчас никого с модом нет — чат не записывается 😢');
 		for (const w of st.worlds) {
 			if (w.tracked) out.push(`🟢 <b>${esc(w.name)}</b> — ${w.players.length} в табе, с модом: ${w.mods}`);

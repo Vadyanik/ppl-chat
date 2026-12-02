@@ -490,6 +490,7 @@ function buildStatus() {
 	return {
 		modUsers: q.countUsers.get().n,
 		modOnline: new Set(online.map((s) => s.uuid)).size,
+		viewers: new Set([...sse].map((r) => r.viewer)).size,
 		globalTracked: online.length > 0,
 		worlds,
 		release: { version: release.version },
@@ -1014,6 +1015,8 @@ const server = http.createServer(async (req, res) => {
 			});
 			res.write('retry: 3000\n\n');
 			res.write(`event: status\ndata: ${JSON.stringify(buildStatus())}\n\n`);
+			// one viewer per browser: several tabs from the same IP and browser count once
+			res.viewer = crypto.createHash('sha1').update(ip + '|' + (req.headers['user-agent'] || '')).digest('hex');
 			sse.add(res);
 			req.on('close', () => sse.delete(res));
 			return;

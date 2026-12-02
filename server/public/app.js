@@ -328,7 +328,8 @@ function renderStatus() {
 	if (!st) return;
 	$('stats').innerHTML =
 		`Мод установлен у <b>${st.modUsers}</b> ${plural(st.modUsers, 'игрока', 'игроков', 'игроков')}` +
-		` · сейчас онлайн с модом: <b>${st.modOnline}</b>`;
+		` · сейчас онлайн с модом: <b>${st.modOnline}</b>` +
+		` · смотрят сайт: <b>${st.viewers ?? 1}</b>`;
 	const banner = $('banner');
 	if (!st.globalTracked) {
 		banner.hidden = false;
