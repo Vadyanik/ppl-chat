@@ -8,7 +8,6 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import org.slf4j.Logger;
@@ -19,15 +18,14 @@ import java.util.Locale;
 public final class PepeChat implements ClientModInitializer {
 	public static final Logger LOG = LoggerFactory.getLogger("pepechat");
 	public static final String SITE = System.getProperty("pepechat.site", "https://pepechat.vadyanik.me");
-	public static String VERSION = "0";
+	/** A constant, not read from the jar: stays right when the mod is updated while the game runs. */
+	public static final String VERSION = BuildInfo.VERSION;
 
 	private static volatile boolean active;
 	private static Uploader uploader;
 
 	@Override
 	public void onInitializeClient() {
-		VERSION = FabricLoader.getInstance().getModContainer("pepechat")
-				.map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("0");
 		uploader = new Uploader();
 
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {

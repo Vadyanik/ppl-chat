@@ -54,7 +54,7 @@ final class OtherChats {
 	static Component menu(JsonObject res) {
 		MutableComponent out = Component.empty()
 				.append(Component.literal("[PepeChat] ").withStyle(ChatFormatting.GOLD))
-				.append(Component.literal("Чаты других миров — нажми на мир, чтобы включить или выключить:\n").withStyle(ChatFormatting.GRAY));
+				.append(Component.literal("Чаты других миров — нажми на мир, чтобы включить или выключить:\n").withStyle(ChatFormatting.WHITE));
 		String current = res.has("current") && !res.get("current").isJsonNull() ? res.get("current").getAsString() : null;
 		int on = 0;
 		for (JsonElement el : res.getAsJsonArray("worlds")) {
@@ -67,7 +67,7 @@ final class OtherChats {
 			}
 			String tip = name + (sel ? "\nВключён — нажми, чтобы выключить" : "\nВыключен — нажми, чтобы включить")
 					+ (name.equals(current) ? "\nТы сейчас здесь: этот чат ты и так видишь" : "");
-			out.append(button((sel ? "✔ " : "   ") + label, sel ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY,
+			out.append(button((sel ? "✔ " : "✖ ") + label, sel ? ChatFormatting.GREEN : ChatFormatting.GRAY,
 					"/pepechat pc toggle " + name, tip)).append(Component.literal(" "));
 		}
 		out.append(Component.literal("  "))
@@ -75,7 +75,7 @@ final class OtherChats {
 				.append(Component.literal(" "))
 				.append(button("Никакие", ChatFormatting.AQUA, "/pepechat pc none", "Выключить все миры"));
 		if (on == 0) {
-			out.append(Component.literal("\nСейчас ничего не выбрано. Выбрать можно и на сайте, в настройках.").withStyle(ChatFormatting.DARK_GRAY));
+			out.append(Component.literal("\nСейчас ничего не выбрано. Выбрать можно и на сайте, в настройках.").withStyle(ChatFormatting.GRAY));
 		}
 		return out;
 	}
