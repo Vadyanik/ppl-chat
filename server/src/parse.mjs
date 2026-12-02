@@ -41,6 +41,9 @@ export function classify(text, json, reporterWorld) {
 	if (jl) return { ch: 'join', world: null, sender: jl[1], senderUuid: null, key: 'j:' + t, publicNow: true };
 	if (json && /"translate"\s*:\s*"multiplayer\.(?:player\.(?:left|joined)|disconnect)/.test(json)) return null;
 	if (json && json.includes('commands.message.display')) return null;
+	// "/me does something": the vanilla emote, seen by everyone in the world
+	const emote = json && json.includes('"chat.type.emote"') ? parseEmote(json) : null;
+	if (emote) return { ch: 'local', world: reporterWorld || null, sender: emote.name, senderUuid: emote.uuid, key: 'e:' + (reporterWorld || '') + ':' + t, publicNow: true };
 
 	const flpm = json && FLPM.exec(json);
 	const flps = json && FLPS.exec(json);
@@ -67,6 +70,25 @@ export function classify(text, json, reporterWorld) {
 	if (PERSONAL.test(t) || GADGETS.test(t)) return null;
 	const publicNow = PUBLIC_SYSTEM.some((r) => r.test(t)) || (json != null && PUBLIC_TRANSLATE.test(json));
 	return { ch: 'system', world: reporterWorld || null, sender: null, senderUuid: null, key: 's:' + (reporterWorld || '') + ':' + t, publicNow };
+}
+
+function parseEmote(json) {
+	try {
+		const o = JSON.parse(json);
+		if (o.translate !== 'chat.type.emote' || !Array.isArray(o.with)) return null;
+		const who = o.with[0];
+		const name = typeof who === 'object' && who ? who.insertion || who.text : who;
+		if (!/^[A-Za-z0-9_]{1,20}$/.test(name || '')) return null;
+		const ints = (who.hover_event || who.hoverEvent)?.uuid;
+		let uuid = null;
+		if (Array.isArray(ints) && ints.length === 4) {
+			const hex = ints.map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('');
+			uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+		}
+		return { name, uuid };
+	} catch {
+		return null;
+	}
 }
 
 export function stripGlobalPrefix(t) {
