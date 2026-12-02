@@ -607,7 +607,7 @@ function queryMessages(params, admin) {
 		args.push(before);
 	}
 	const after = parseInt(params.get('after') || '', 10);
-	if (after > 0) {
+	if (after >= 0) {
 		where.push('m.id > ?');
 		args.push(after);
 	}
@@ -658,7 +658,7 @@ function queryMessages(params, admin) {
 		args.push(s.before);
 	}
 	const limit = Math.min(Math.max(parseInt(params.get('limit') || '100', 10) || 100, 1), 300);
-	const order = after > 0 ? 'ASC' : 'DESC';
+	const order = after >= 0 ? 'ASC' : 'DESC';
 	const rows = db
 		.prepare(
 			`SELECT m.id, m.ts, m.ch, m.world, m.sender, m.text, m.json, m.visible, s.url AS skin
@@ -667,6 +667,68 @@ function queryMessages(params, admin) {
 		)
 		.all(...args, limit);
 	return { messages: rows.map((r) => ({ ...rowToMsg(r), ...(r.visible ? {} : { hidden: true }) })) };
+}
+
+// ---------- public export ----------
+const PUBLIC_API = new Set(['/api/messages', '/api/status', '/api/stats', '/api/top', '/api/version', '/api/emoji', '/api/stream', '/api/export']);
+const EXPORT_TYPES = {
+	jsonl: 'application/x-ndjson; charset=utf-8',
+	json: 'application/json; charset=utf-8',
+	txt: 'text/plain; charset=utf-8',
+	csv: 'text/csv; charset=utf-8',
+};
+
+/** Streams the whole (filtered) history in pages, oldest first. */
+async function exportHistory(params, res) {
+	const format = EXPORT_TYPES[params.get('format')] ? params.get('format') : 'jsonl';
+	const withJson = params.get('json') === '1';
+	const from = Date.parse(params.get('from') || '') || 0;
+	const to = Date.parse(params.get('to') || '') || 0;
+	const max = Math.min(parseInt(params.get('max') || '0', 10) || Infinity, 5_000_000);
+	const base = new URLSearchParams();
+	for (const k of ['f', 'q']) if (params.get(k)) base.set(k, params.get(k));
+	const extra = [];
+	if (from) extra.push('after:' + new Date(from).toISOString().slice(0, 10));
+	if (to) extra.push('before:' + new Date(to).toISOString().slice(0, 10));
+	if (extra.length) base.set('q', ((base.get('q') || '') + ' ' + extra.join(' ')).trim());
+
+	const first = queryMessages(new URLSearchParams({ ...Object.fromEntries(base), after: '0', limit: '1' }), false);
+	if (first.error) return send(res, 400, first);
+	const stamp = new Date().toISOString().slice(0, 10);
+	res.writeHead(200, {
+		'Content-Type': EXPORT_TYPES[format],
+		'Content-Disposition': `attachment; filename="pepechat-${stamp}.${format}"`,
+		'Cache-Control': 'no-store',
+		'Access-Control-Allow-Origin': '*',
+	});
+	const fmtTime = (ts) => new Date(ts + 3 * 3600_000).toISOString().replace('T', ' ').slice(0, 19); // MSK
+	const csv = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+	if (format === 'csv') res.write('\uFEFFid,time_msk,ts,chat,world,sender,text\n');
+	if (format === 'json') res.write('[');
+	let cursor = 0, count = 0, firstItem = true;
+	for (;;) {
+		const page = queryMessages(new URLSearchParams({ ...Object.fromEntries(base), after: String(cursor), limit: '300' }), false).messages;
+		if (!page.length) break;
+		let chunk = '';
+		for (const m of page) {
+			if (m.ch === 'track' || count >= max) continue;
+			if (m.ch === 'system' && params.get('system') !== '1') continue;
+			count++;
+			const item = { id: m.id, ts: m.ts, time: new Date(m.ts).toISOString(), chat: m.ch, world: m.world, sender: m.sender, text: m.text };
+			if (withJson) item.json = m.json;
+			if (format === 'jsonl') chunk += JSON.stringify(item) + '\n';
+			else if (format === 'json') chunk += (firstItem ? '' : ',') + JSON.stringify(item);
+			else if (format === 'csv') chunk += [m.id, fmtTime(m.ts), m.ts, m.ch, m.world, m.sender, m.text].map(csv).join(',') + '\n';
+			else chunk += `[${fmtTime(m.ts)}] ${m.ch === 'global' ? '' : '[' + (m.world || '?') + '] '}${m.text}\n`;
+			firstItem = false;
+		}
+		cursor = page[page.length - 1].id;
+		if (chunk && !res.write(chunk)) await new Promise((r) => res.once('drain', r));
+		if (count >= max || res.destroyed) break;
+		await new Promise((r) => setImmediate(r)); // let other requests in between pages
+	}
+	if (format === 'json') res.write(']');
+	res.end();
 }
 
 // ---------- tops & stats ----------
@@ -974,7 +1036,17 @@ const server = http.createServer(async (req, res) => {
 			return send(res, 404, { error: 'not found' });
 		}
 
+		if (req.method === 'OPTIONS') {
+			res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '86400' });
+			return res.end();
+		}
 		if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method');
+		// the public read API can be used from any site
+		if (PUBLIC_API.has(p)) res.setHeader('Access-Control-Allow-Origin', '*');
+		if (p === '/api/export') {
+			if (limited(ip, 'export', 20, 3600_000)) return send(res, 429, { error: 'Не больше 20 выгрузок в час' });
+			return exportHistory(url.searchParams, res);
+		}
 
 		if (p === '/api/messages') {
 			const r = queryMessages(url.searchParams, isAdmin(req));
@@ -1046,7 +1118,7 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (p === '/healthz') return send(res, 200, 'ok');
 
-		let file = p === '/' ? '/index.html' : p === '/admin' ? '/admin.html' : p;
+		let file = p === '/' ? '/index.html' : p === '/admin' ? '/admin.html' : p === '/api' || p === '/api/' ? '/api.html' : p;
 		file = path.normalize(path.join(PUBLIC, file));
 		if (!file.startsWith(PUBLIC + path.sep)) return send(res, 404, 'not found');
 		return serveFile(res, file, file.includes(path.sep + 'assets' + path.sep) ? 'public, max-age=86400' : 'no-cache');

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PepeChat API</title>
+<meta name="description" content="Открытый API PepeChat: история чата PepeLand, онлайн, статистика, живой поток сообщений.">
+<link rel="icon" href="/assets/icon.png">
+<link rel="stylesheet" href="/style.css">
+<style>
+	body { overflow: auto; display: block; }
+	.doc { max-width: calc(480 * var(--px)); margin: 0 auto; padding: calc(8 * var(--px)); }
+	.doc * { text-shadow: var(--px) var(--px) 0 var(--sh); }
+	h1 { margin: 0 0 calc(4 * var(--px)); }
+	h2 { font-weight: normal; font-size: inherit; color: #ffff55; --sh: #3f3f15; margin: calc(12 * var(--px)) 0 calc(3 * var(--px)); }
+	p { margin: 0 0 calc(4 * var(--px)); line-height: calc(11 * var(--px)); }
+	.gray { color: #aaa; --sh: #2a2a2a; }
+	code, pre { font-family: inherit; color: #55ffff; --sh: #153f3f; }
+	pre {
+		margin: 0 0 calc(6 * var(--px));
+		padding: calc(3 * var(--px)) calc(4 * var(--px));
+		background: rgba(0, 0, 0, .5);
+		box-shadow: inset 0 0 0 var(--px) #373737;
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
+	.ep { color: #55ff55; --sh: #153f15; }
+	table { border-collapse: collapse; width: 100%; margin-bottom: calc(6 * var(--px)); }
+	td { padding: var(--px) calc(4 * var(--px)) var(--px) 0; vertical-align: top; }
+	td:first-child { color: #55ffff; --sh: #153f3f; white-space: nowrap; }
+	a.link { color: #55ff55; --sh: #153f15; text-decoration: underline; text-decoration-thickness: var(--px); }
+	.buttons { display: flex; gap: calc(4 * var(--px)); flex-wrap: wrap; margin: calc(6 * var(--px)) 0; }
+</style>
+</head>
+<body>
+<div class="doc">
+	<h1 class="mc-title">PepeChat API</h1>
+	<p>Открытый API: вся история чата PepeLand, онлайн по мирам, статистика и живой поток сообщений. Ключи не нужны, CORS разрешён — можно звать прямо из браузера, ботов и скриптов.</p>
+	<p class="gray">База: <code>https://pepechat.vadyanik.me</code>. Время — миллисекунды Unix (UTC). Сообщения, скрытые проверкой доверия, и чужая история онлайна через API недоступны.</p>
+	<div class="buttons">
+		<a class="mc-btn" href="/api/export?format=txt">Скачать всю историю (.txt)</a>
+		<a class="mc-btn" href="/api/export?format=csv">… в CSV</a>
+		<a class="mc-btn" href="/">Назад в чат</a>
+	</div>
+
+	<h2>Выгрузка истории</h2>
+	<p><span class="ep">GET /api/export</span> — вся история (или её часть) одним файлом, от старых к новым.</p>
+	<table>
+		<tr><td>format</td><td><code>jsonl</code> (по умолчанию, одно сообщение на строку), <code>json</code>, <code>txt</code>, <code>csv</code></td></tr>
+		<tr><td>f</td><td>чаты через запятую: <code>g</code> — глобальный, <code>w:Фермы</code> — мир</td></tr>
+		<tr><td>q</td><td>поиск, тот же язык, что на сайте (см. ниже)</td></tr>
+		<tr><td>from, to</td><td>даты, например <code>2026-12-01</code></td></tr>
+		<tr><td>system=1</td><td>добавить сообщения сервера</td></tr>
+		<tr><td>json=1</td><td>добавить исходный JSON-компонент Minecraft (цвета, значки, подсказки)</td></tr>
+		<tr><td>max</td><td>не больше N сообщений</td></tr>
+	</table>
+	<p class="gray">Не больше 20 выгрузок в час с одного адреса.</p>
+	<pre>curl "https://pepechat.vadyanik.me/api/export?format=jsonl&f=g" -o global.jsonl
+curl "https://pepechat.vadyanik.me/api/export?format=txt&q=from:ban_word"</pre>
+	<p>Одна строка JSONL:</p>
+	<pre>{"id":123,"ts":1796236800000,"time":"2026-12-02T18:00:00.000Z","chat":"global","world":"Фермы","sender":"ban_word","text":"[Мир: Фермы] [G] ♦ ban_word: привет"}</pre>
+
+	<h2>Сообщения постранично</h2>
+	<p><span class="ep">GET /api/messages</span> — до 300 сообщений за запрос, новые первыми.</p>
+	<table>
+		<tr><td>limit</td><td>1–300, по умолчанию 100</td></tr>
+		<tr><td>before</td><td>сообщения с id меньше этого (листать назад)</td></tr>
+		<tr><td>after</td><td>сообщения с id больше этого, старые первыми (догонять новые)</td></tr>
+		<tr><td>f, q</td><td>как у выгрузки</td></tr>
+	</table>
+	<pre>fetch('https://pepechat.vadyanik.me/api/messages?limit=50&f=g')
+  .then(r => r.json())
+  .then(({ messages }) => console.log(messages))</pre>
+	<p class="gray">Поле <code>ch</code>: <code>global</code>, <code>local</code> (чат мира), <code>system</code> (сервер), <code>track</code> (мир начал/перестал записываться, <code>text</code> = <code>start</code>/<code>stop</code>).</p>
+
+	<h2>Живой поток</h2>
+	<p><span class="ep">GET /api/stream</span> — Server-Sent Events. События <code>msg</code> (новое сообщение) и <code>status</code> (онлайн, миры, число игроков с модом).</p>
+	<pre>const es = new EventSource('https://pepechat.vadyanik.me/api/stream');
+es.addEventListener('msg', e => console.log(JSON.parse(e.data).text));</pre>
+
+	<h2>Онлайн и статистика</h2>
+	<table>
+		<tr><td>/api/status</td><td>миры, кто в табе, сколько игроков с модом, сколько смотрят сайт</td></tr>
+		<tr><td>/api/stats</td><td>счётчики, сообщения по дням и часам, частые слова</td></tr>
+		<tr><td>/api/top</td><td>топ игроков по сообщениям: <code>period</code>=day|week|month|all, <code>chat</code>=all|g|local|w:Мир|from:Мир, <code>q</code></td></tr>
+		<tr><td>/api/version</td><td>последняя версия мода; <code>/download</code> всегда отдаёт свежий jar</td></tr>
+		<tr><td>/api/emoji</td><td>эмодзи ресурспака: <code>pack</code>=pepeland|twemoji9|twemoji18</td></tr>
+	</table>
+
+	<h2>Язык поиска</h2>
+	<pre>слово "точная фраза" -исключить /regex/ from:Ник world:"Ресурсы #2" in:global after:2026-12-01 before:2026-12-02</pre>
+
+	<p class="gray">Исходный код: <a class="link" href="https://github.com/Vadyanik/ppl-chat" target="_blank" rel="noopener">github.com/Vadyanik/ppl-chat</a></p>
+</div>
+</body>
+</html>
