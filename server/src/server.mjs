@@ -880,6 +880,7 @@ function stats() {
 }
 
 // How much each chat writes per hour; only time when the world was being recorded counts.
+// Per player and average online (player-hours from the tab list) are shown as extra context.
 function chatRates() {
 	const merge = (iv) => {
 		iv.sort((a, b) => a[0] - b[0]);
@@ -908,23 +909,27 @@ function chatRates() {
 		if (!byWorld.has(c.world)) byWorld.set(c.world, []);
 		byWorld.get(c.world).push([c.start, c.end]);
 	}
-	const msgs = db.prepare("SELECT ts, ch, world, sender, text FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").all();
-	// the text the player typed, without the "[Мир: ...] [G] Nick: " prefix
-	const len = (m) => {
-		const i = m.sender ? m.text.indexOf(m.sender + ': ') : -1;
-		return i >= 0 ? m.text.length - i - m.sender.length - 2 : m.text.length;
-	};
-	const row = (name, watched, list) => {
+	const playerMs = new Map(db.prepare('SELECT world, SUM("end" - start) AS ms FROM presence GROUP BY world').all().map((r) => [r.world, r.ms]));
+	const msgs = db.prepare("SELECT ts, ch, world FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").all();
+	const row = (name, watched, n, pms) => {
 		const h = watched / 3600_000;
-		const chars = list.reduce((a, m) => a + len(m), 0);
-		return { name, hours: h, messages: list.length, perHour: h ? list.length / h : 0, charsPerHour: h ? chars / h : 0 };
+		return {
+			name,
+			hours: h,
+			messages: n,
+			perHour: h ? n / h : 0,
+			perPlayerHour: pms ? n / (pms / 3600_000) : 0,
+			avgOnline: watched ? pms / watched : 0,
+		};
 	};
 	const out = [];
 	const all = merge(cov.map((c) => [c.start, c.end]));
-	out.push({ ...row('global', dur(all), msgs.filter((m) => m.ch === 'global' && inside(all, m.ts))), global: true });
+	let allPms = 0;
+	for (const v of playerMs.values()) allPms += v;
+	out.push({ ...row('global', dur(all), msgs.filter((m) => m.ch === 'global' && inside(all, m.ts)).length, allPms), global: true });
 	for (const w of q.allWorlds.all()) {
 		const iv = merge(byWorld.get(w.name) || []);
-		out.push(row(w.name, dur(iv), msgs.filter((m) => m.ch === 'local' && m.world === w.name && inside(iv, m.ts))));
+		out.push(row(w.name, dur(iv), msgs.filter((m) => m.ch === 'local' && m.world === w.name && inside(iv, m.ts)).length, playerMs.get(w.name) || 0));
 	}
 	return out;
 }

@@ -497,9 +497,11 @@ a [data-tip] { cursor: pointer; }
 .top-row .rank { color: #aaa; --sh: #2a2a2a; }
 .top-row .n { color: #ffff55; --sh: #3f3f15; }
 .top-row span { text-shadow: var(--px) var(--px) 0 var(--sh); }
-.rates-table { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0 calc(8 * var(--px)); margin-bottom: calc(4 * var(--px)); }
+.rates-table { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 0 calc(8 * var(--px)); margin-bottom: calc(4 * var(--px)); }
 .rates-table .v { text-align: right; }
 .rates-table span { text-shadow: var(--px) var(--px) 0 var(--sh); }
+.rates-table .main { color: #55ff55; --sh: #153f15; font-size: 120%; }
+.rates-table .gray { color: #aaaaaa; --sh: #2a2a2a; }
 .rates-table .dim { color: #777; --sh: #1a1a1a; }
 @media (max-width: 720px) { .rates-table { gap: 0 calc(3 * var(--px)); font-size: 85%; } }
 .worlds-table { display: grid; grid-template-columns: 1fr auto auto; gap: 0 calc(8 * var(--px)); }
