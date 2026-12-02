@@ -9,7 +9,8 @@ const MAX_LEN = 3900;
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 export function startTelegram({ token, site, log, kv, getStatus, getStats, getTop, search, emojiNames }) {
-	if (!token) return { onMessage() {} };
+	if (!token) return { onMessage() {}, notifyOwner() {} };
+	const owner = process.env.TELEGRAM_OWNER_ID || null;
 	let channel = process.env.TELEGRAM_CHANNEL || kv.get('tg_channel') || null;
 	let offset = 0;
 	let queue = []; // lines waiting for the next channel post
@@ -239,5 +240,8 @@ export function startTelegram({ token, site, log, kv, getStatus, getStats, getTo
 	poll();
 	setInterval(flush, FLUSH_MS);
 	log(`telegram: started${channel ? ', channel ' + channel : ', waiting to be added to a channel'}`);
-	return { onMessage };
+	function notifyOwner(text) {
+		if (owner) send(owner, text).catch((e) => log('telegram:', e.message));
+	}
+	return { onMessage, notifyOwner };
 }

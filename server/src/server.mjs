@@ -161,7 +161,7 @@ function worldFromHeader(h) {
 	return null;
 }
 
-let telegram = { onMessage() {} };
+let telegram = { onMessage() {}, notifyOwner() {} };
 function broadcast(event, data) {
 	if (event === 'msg') telegram.onMessage(data);
 	const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -863,7 +863,13 @@ const server = http.createServer(async (req, res) => {
 				const uuid = dashed(prof.id);
 				const now = Date.now();
 				const version = str(body.version, 32) || '?';
+				const isNew = !q.userByUuid.get(uuid);
 				q.upsertUser.run(uuid, prof.name, now, now, version);
+				if (isNew && !ADMIN_UUIDS.has(uuid)) {
+					// the first ten players with the mod get a reward: tell the owner
+					const place = q.allUsers.all().filter((u) => !ADMIN_UUIDS.has(u.uuid)).length;
+					if (place <= 10) telegram.notifyOwner(`🎁 Новый игрок с модом PepeChat: <b>${prof.name}</b> — №${place} в очереди.`);
+				}
 				for (const [k, s] of sessions) if (s.uuid === uuid) sessions.delete(k);
 				const token = crypto.randomBytes(24).toString('hex');
 				sessions.set(token, { uuid, name: prof.name, version, world: null, lastSeen: now, players: [], playersAt: 0 });
