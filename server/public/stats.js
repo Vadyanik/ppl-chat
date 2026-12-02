@@ -10,7 +10,7 @@ const PERIODS = [
 	['month', 'Месяц'],
 	['all', 'Всё время'],
 ];
-const topState = { chat: 'all', period: 'week', q: '' };
+const topState = { chat: 'all', period: 'all', q: '' };
 
 export async function renderStats(body, status) {
 	body.innerHTML = '<p class="center gray">Загрузка...</p>';
@@ -37,10 +37,10 @@ export async function renderStats(body, status) {
 			${card('С модом', num(status?.modUsers ?? 0))}
 		</div>
 		<p class="gray center">История ведётся с ${esc(since)}</p>
-		<h3>Сообщения по дням (30 дней)</h3>
+		<h3>Сообщения по дням</h3>
 		<div class="chart" id="ch-daily"></div>
 		<div class="legend"><span><i style="background:#60A5FA"></i>глобальный</span><span><i style="background:#E0E0E0"></i>локальный</span></div>
-		<h3>Активность по часам (30 дней)</h3>
+		<h3>Активность по часам</h3>
 		<div class="chart" id="ch-hourly"></div>
 		<div class="hours wide"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
 		<h3>Топ игроков по сообщениям</h3>
@@ -55,13 +55,13 @@ export async function renderStats(body, status) {
 		<div class="rates-table" id="rates-table"></div>
 		<h3>Миры</h3>
 		<div class="worlds-table" id="worlds-table"></div>
-		<h3>Частые слова за месяц</h3>
+		<h3>Частые слова</h3>
 		<div class="words">${st.words.map(([w, n]) => `<span class="word" data-w="${esc(w)}">${esc(w)} <span class="gray">${num(n)}</span></span>`).join('')}</div>`;
 	body.textContent = '';
 	body.append(wrap);
 
 	// daily
-	const days = Array.from({ length: 31 }, () => ({ global: 0, local: 0 }));
+	const days = Array.from({ length: st.days || 31 }, () => ({ global: 0, local: 0 }));
 	for (const r of st.daily) if (days[r.d]) days[r.d][r.ch] = r.n;
 	const maxDay = Math.max(1, ...days.map((d) => d.global + d.local));
 	const dfmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });

@@ -845,7 +845,10 @@ function stats() {
 	if (Date.now() - statsCache.at < 60_000) return statsCache.data;
 	const now = Date.now();
 	const dayAgo = now - 86400_000;
-	const monthAgo = now - 30 * 86400_000;
+	// whole history, by Moscow days
+	const first = db.prepare("SELECT MIN(ts) t FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").get().t || now;
+	const MSK = 3 * 3600_000;
+	const dayStart = Math.floor((first + MSK) / 86400_000) * 86400_000 - MSK;
 	const one = (sql, ...a) => db.prepare(sql).get(...a);
 	const data = {
 		totals: {
@@ -864,15 +867,16 @@ function stats() {
 				`SELECT CAST((ts - ?) / 86400000 AS INTEGER) d, ch, COUNT(*) n FROM messages
 				 WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? GROUP BY d, ch`,
 			)
-			.all(monthAgo, monthAgo),
-		dailyStart: monthAgo,
+			.all(dayStart, dayStart),
+		dailyStart: dayStart,
+		days: Math.floor((now - dayStart) / 86400_000) + 1,
 		worlds: db
 			.prepare(
 				`SELECT world, ch, COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND world IS NOT NULL
 				 GROUP BY world, ch ORDER BY n DESC`,
 			)
 			.all(),
-		words: topWords(monthAgo),
+		words: topWords(),
 		rates: chatRates(),
 	};
 	statsCache = { at: now, data };
@@ -935,11 +939,14 @@ function chatRates() {
 }
 
 const STOP = new Set('и в не на я что а с то ну как это у но по да так он мне же ты из за все там вот бы от к ли уже меня тут кто где его есть было если или до мы еще ещё просто только тоже нет вы они она для чем же лол'.split(' '));
-function topWords(since) {
+function topWords() {
 	const counts = new Map();
-	const rows = db.prepare("SELECT text FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? ORDER BY id DESC LIMIT 20000").all(since);
+	const rows = db.prepare("SELECT sender, text FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").all();
 	for (const r of rows) {
-		const body = r.text.replace(/^.*?:\s/, '');
+		// only what the player typed: drop "[Мир: ...] [G] ... Nick: " (the author's nick isn't a word they wrote)
+		const i = r.sender ? r.text.indexOf(r.sender + ': ') : -1;
+		if (r.sender && i < 0) continue; // /me and other lines without "Nick: "
+		const body = i >= 0 ? r.text.slice(i + r.sender.length + 2) : r.text;
 		for (const w of body.toLowerCase().match(/[a-zа-яё0-9]{3,}/giu) || []) {
 			if (STOP.has(w)) continue;
 			counts.set(w, (counts.get(w) || 0) + 1);
@@ -949,11 +956,13 @@ function topWords(since) {
 }
 
 function hourly() {
-	// 10-minute buckets; the browser folds them into hours of its own timezone
-	const since = Date.now() - 30 * 86400_000;
+	// all time, in 10-minute-of-day buckets placed on today's date; the browser folds them into
+	// hours of its own timezone
+	const base = Math.floor(Date.now() / 86400_000) * 86400_000;
 	return db
-		.prepare("SELECT (ts / 600000) * 600000 AS t, COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? GROUP BY t")
-		.all(since);
+		.prepare("SELECT (ts / 600000) % 144 AS b, COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') GROUP BY b")
+		.all()
+		.map((r) => ({ t: base + r.b * 600_000, n: r.n }));
 }
 
 // ---------- GitHub release ----------
