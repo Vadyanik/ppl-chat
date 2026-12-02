@@ -395,6 +395,9 @@ a [data-tip] { cursor: pointer; }
 .changelog { max-width: calc(300 * var(--px)); margin: 0 auto; }
 .cl-entry { margin-bottom: calc(6 * var(--px)); }
 .cl-head { margin-bottom: calc(2 * var(--px)); }
+.cl-mine { margin-bottom: calc(6 * var(--px)) !important; }
+.cl-new { padding: calc(3 * var(--px)) calc(4 * var(--px)); background: rgba(85, 255, 85, .07); box-shadow: inset calc(2 * var(--px)) 0 0 #55ff55; }
+.cl-old { opacity: .7; }
 .cl-tag { color: #55ffff; --sh: #153f3f; cursor: help; }
 .changelog ul { margin: 0; padding-left: calc(10 * var(--px)); }
 .changelog li { margin-bottom: calc(2 * var(--px)); }

@@ -924,14 +924,16 @@ function feedChoice(uuid) {
 	return q.allWorlds.all().map((w) => ({ name: w.name, label: SHORT_NAMES[w.name] || w.name, on: on.has(w.name) }));
 }
 
+function cmpVersions(a, b) {
+	const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+	for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+	return 0;
+}
+
 /** What changed between the player's version and `latest`, as plain text for a hover. */
 function changelog(from, latest) {
 	if (!latest || !Array.isArray(release.notes)) return undefined;
-	const cmp = (a, b) => {
-		const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
-		for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
-		return 0;
-	};
+	const cmp = cmpVersions;
 	const parts = release.notes
 		.filter((n) => n.text && cmp(n.version, latest) <= 0 && (!from || cmp(n.version, from) > 0))
 		.slice(0, 10)
@@ -939,9 +941,14 @@ function changelog(from, latest) {
 	return parts.length ? parts.join('\n\n').slice(0, 4000) : undefined;
 }
 
-/** The version a player's mod should nag about: silent releases only for players who opted in. */
-function notifyVersion(uuid) {
+/**
+ * The version a player's mod should nag about. Silent releases alone never trigger a reminder, but
+ * once a player has to update anyway (older than the newest normal release) the reminder names the
+ * very latest version, silent or not. Players who opted in hear about silent releases too.
+ */
+function notifyVersion(uuid, current) {
 	if (release.notify === undefined || (uuid && q.userByUuid.get(uuid)?.silent_updates)) return release.version;
+	if (release.notify && current && cmpVersions(current, release.notify) < 0) return release.version;
 	return release.notify;
 }
 const SILENT = /\[silent\]/i;
@@ -1060,7 +1067,7 @@ const server = http.createServer(async (req, res) => {
 					const joins = q.countJoin.get(uuid)?.joins || 0;
 					if (joins % LOGIN_HINT_EVERY === 0 && !q.webLinked.get(uuid)) loginHint = joins;
 				}
-				const latest = notifyVersion(uuid);
+				const latest = notifyVersion(uuid, version);
 				return send(res, 200, { token, latest, changelog: changelog(version, latest), standing: userStatus(uuid), loginHint, feed: feedWorlds(uuid).length > 0 });
 			}
 			if (p === '/api/web/login') {
@@ -1158,11 +1165,11 @@ const server = http.createServer(async (req, res) => {
 			if (p === '/api/ingest') {
 				const body = await readJson(req);
 				const n = ingest(s, body);
-				return send(res, 200, { ok: n, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: n, latest: notifyVersion(s.uuid, s.version), standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/presence') {
 				const body = await readJson(req);
-				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: 'blocked' });
+				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid, s.version), standing: 'blocked' });
 				// the world is read from the tab-list header here, not trusted from the client
 				const w = worldFromHeader(str(body.header, 4000) || '') || worldFromHeader(str(body.footer, 4000) || '') || cleanWorld(body.world);
 				if (w) {
@@ -1187,7 +1194,7 @@ const server = http.createServer(async (req, res) => {
 				let mods = 0;
 				const nowMs = Date.now();
 				for (const o of sessions.values()) if (o.world && o.world === s.world && nowMs - o.lastSeen < ONLINE_MS && userStatus(o.uuid) !== 'blocked') mods++;
-				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0, mods });
+				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid, s.version), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0, mods });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);

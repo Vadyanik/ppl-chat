@@ -446,11 +446,32 @@ async function loadChangelog() {
 		return;
 	}
 	const fmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-	box.innerHTML = notes.map((n) => {
+	// what the site last saw this player's mod report, if they are logged in
+	const mine = account.modVersion;
+	const cmpV = (a, b) => {
+		const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+		for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+		return 0;
+	};
+	const newer = mine ? notes.filter((n) => cmpV(n.version, mine) > 0) : [];
+	let head = '';
+	if (mine) {
+		const loud = newer.filter((n) => !n.silent).length;
+		head = `<p class="cl-mine">У тебя установлена <span class="green">${esc(mine)}</span>. ` + (newer.length
+			? `С тех пор ${newer.length === 1 ? 'вышла 1 версия' : `вышло ${newer.length} ${newer.length < 5 ? 'версии' : 'версий'}`}${loud ? '' : ' (только тихие, обновляться не обязательно)'} — они отмечены ниже.`
+			: notes.length && cmpV(mine, notes[0].version) > 0 ? 'Это тестовая сборка, она новее последнего релиза.' : 'Это последняя версия.') + '</p>';
+	} else if (account.name) {
+		head = '<p class="gray">Сайт ещё не видел мод на твоём аккаунте.</p>';
+	} else {
+		head = '<p class="gray">Войди на сайте, и здесь будет видно, какая версия у тебя и что вышло после неё.</p>';
+	}
+	box.innerHTML = head + notes.map((n) => {
+		const isNew = mine && cmpV(n.version, mine) > 0;
+		const isMine = mine && cmpV(n.version, mine) === 0;
 		const items = n.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
 			.map((l) => `<li>${esc(l.replace(/^[-*•]\s*/, '')).replace(/`([^`]+)`/g, '<span class="cmd">$1</span>')}</li>`).join('');
-		return `<div class="cl-entry">
-			<div class="cl-head"><span class="green">${esc(n.version)}</span>${n.silent ? ' <span class="cl-tag" title="Тихая версия: маленькое необязательное обновление, мод о нём не напоминает">тихая</span>' : ''}${n.published ? ` <span class="gray">· ${fmt.format(new Date(n.published))}</span>` : ''}</div>
+		return `<div class="cl-entry${isNew ? ' cl-new' : ''}${mine && !isNew ? ' cl-old' : ''}">
+			<div class="cl-head"><span class="green">${esc(n.version)}</span>${isNew ? ' <span class="yellow">новое для тебя</span>' : ''}${isMine ? ' <span class="yellow">← у тебя</span>' : ''}${n.silent ? ' <span class="cl-tag" title="Тихая версия: маленькое необязательное обновление, мод о нём не напоминает">тихая</span>' : ''}${n.published ? ` <span class="gray">· ${fmt.format(new Date(n.published))}</span>` : ''}</div>
 			${items ? `<ul>${items}</ul>` : '<p class="gray">Без описания</p>'}
 		</div>`;
 	}).join('');
@@ -631,6 +652,7 @@ async function loadMe() {
 		const me = await fetch('/api/me').then((r) => r.json());
 		account.name = me.name;
 		account.num = me.num || null;
+		account.modVersion = me.modVersion || null;
 		account.silentUpdates = !!me.silentUpdates;
 		account.feedWorlds = me.feedWorlds || null;
 		account.admin = !!me.admin;
