@@ -127,6 +127,18 @@ a { color: inherit; text-decoration: none; }
 	background: #555;
 	box-shadow: var(--px) var(--px) 0 #151515;
 }
+.tab .box {
+	flex: none;
+	width: calc(10 * var(--px));
+	height: calc(10 * var(--px));
+	background: url('/assets/gui/checkbox.png') 0 0 / 100% 100%;
+	image-rendering: pixelated;
+}
+.tab.on .box { background-image: url('/assets/gui/checkbox_selected.png'); }
+.tab:hover .box { background-image: url('/assets/gui/checkbox_highlighted.png'); }
+.tab.on:hover .box { background-image: url('/assets/gui/checkbox_selected_highlighted.png'); }
+.tab.some .box::after { content: ''; display: block; margin: calc(4 * var(--px)) calc(2 * var(--px)); height: calc(2 * var(--px)); background: #fff; box-shadow: var(--px) var(--px) 0 #3f3f3f; }
+.tab:not(.on) { color: #707070; --sh: #1c1c1c; }
 .tab .dot.live { background: #55ff55; box-shadow: var(--px) var(--px) 0 #153f15; }
 
 /* ---------- chat ---------- */

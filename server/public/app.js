@@ -59,14 +59,34 @@ function matches(m) {
 	return !state.search;
 }
 
+// Tabs are switches: each chat is on or off. Empty selection = everything (new worlds included),
+// {'none'} = nothing.
 function renderTabs() {
 	const st = state.status;
 	const tabs = $('tabs');
 	tabs.textContent = '';
+	const all = ['g', ...(st ? st.worlds : []).map((w) => 'w:' + w.name)];
+	const isOn = (t) => state.selected.size === 0 || state.selected.has(t);
+	const allOn = all.every(isOn);
+	const anyOn = all.some(isOn);
+	const set = (tokens) => {
+		state.selected = tokens.length === all.length ? new Set() : new Set(tokens.length ? tokens : ['none']);
+		saveSelected();
+		renderTabs();
+		reload();
+	};
 	const mk = (label, token, mods) => {
 		const b = document.createElement('button');
-		b.className = 'tab';
-		if (token === null ? state.selected.size === 0 : state.selected.has(token)) b.classList.add('on');
+		const on = token === null ? allOn : isOn(token);
+		b.className = 'tab' + (on ? ' on' : '') + (token === null && !allOn && anyOn ? ' some' : '');
+		b.setAttribute('role', 'switch');
+		b.setAttribute('aria-checked', String(on));
+		b.title = token === null
+			? (allOn ? 'Нажми, чтобы выключить все чаты' : 'Нажми, чтобы включить все чаты')
+			: (on ? 'Включено — нажми, чтобы скрыть этот чат' : 'Выключено — нажми, чтобы показать этот чат');
+		const box = document.createElement('span');
+		box.className = 'box';
+		b.append(box);
 		if (mods !== undefined) {
 			// grey square: nobody with the mod; green number: how many are there
 			const d = document.createElement('i');
@@ -82,16 +102,13 @@ function renderTabs() {
 		}
 		b.append(label);
 		b.onclick = () => {
-			if (token === null) state.selected.clear();
-			else if (state.selected.has(token)) state.selected.delete(token);
-			else state.selected.add(token);
-			saveSelected();
-			renderTabs();
-			reload();
+			if (token === null) return set(allOn ? [] : all);
+			const cur = all.filter(isOn);
+			set(on ? cur.filter((t) => t !== token) : [...cur, token]);
 		};
 		tabs.append(b);
 	};
-	mk('Всё', null);
+	mk('Все чаты', null);
 	mk('Глобальный', 'g', st ? st.modOnline : undefined);
 	for (const w of st ? st.worlds : []) mk(w.name, 'w:' + w.name, w.mods);
 }
@@ -277,7 +294,7 @@ async function reload() {
 		if (!msgs.length) {
 			const e = document.createElement('div');
 			e.className = 'empty';
-			e.textContent = state.search ? 'Ничего не найдено' : 'Здесь пока нет сообщений';
+			e.textContent = state.selected.has('none') ? 'Все чаты выключены — включи нужные переключателями сверху' : state.search ? 'Ничего не найдено' : 'Здесь пока нет сообщений';
 			lines.append(e);
 		}
 		chat.scrollTop = chat.scrollHeight;
