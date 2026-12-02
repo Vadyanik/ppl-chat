@@ -76,6 +76,12 @@ public final class Uploader {
 	private volatile long nextAuthAt;
 	private volatile long backoffUntil;
 	private volatile String pendingNotice; // latest version to tell the player about
+	private volatile String pendingChangelog; // what changed up to that version
+	private static final long FEED_MS = 2_000;
+	private volatile long feedAfter; // last message id seen from the other worlds' feed
+	private volatile boolean feedInFlight;
+	private volatile boolean feedOn; // the site says this player picked at least one world
+	private long lastFeed;
 	private boolean noticeShown;
 	private volatile String standing = "ok"; // trust status the site reports
 	private String standingShown = "ok";
@@ -94,6 +100,9 @@ public final class Uploader {
 		standingShown = "ok";
 		joinCounted = false;
 		loginHint = 0;
+		feedAfter = 0;
+		lastFeed = 0;
+		feedOn = false;
 		generation.incrementAndGet();
 		queue.clear();
 		token = null;
@@ -147,13 +156,17 @@ public final class Uploader {
 			}
 			standingShown = standing;
 		}
+		if (feedOn && !feedInFlight && now - lastFeed >= FEED_MS && mc.getConnection() != null) {
+			lastFeed = now;
+			feed(mc);
+		}
 		if (loginHint > 0 && mc.player != null) {
 			LoginHint.show(mc, loginHint);
 			loginHint = 0;
 		}
 		if (pendingNotice != null && !noticeShown && mc.player != null) {
 			noticeShown = true;
-			Nag.show(mc, pendingNotice);
+			Nag.show(mc, pendingNotice, pendingChangelog);
 		}
 	}
 
@@ -200,6 +213,18 @@ public final class Uploader {
 		JsonElement st = res.get("standing");
 		if (st != null && st.isJsonPrimitive()) {
 			standing = st.getAsString();
+		}
+		JsonElement fo = res.get("feed");
+		if (fo != null && fo.isJsonPrimitive()) {
+			boolean on = fo.getAsBoolean();
+			if (on && !feedOn) {
+				feedAfter = 0; // turned on (maybe on the site): start from now
+			}
+			feedOn = on;
+		}
+		JsonElement cl = res.get("changelog");
+		if (cl != null && cl.isJsonPrimitive()) {
+			pendingChangelog = cl.getAsString();
 		}
 		JsonElement latest = res.get("latest");
 		if (latest != null && latest.isJsonPrimitive()) {
@@ -319,6 +344,70 @@ public final class Uploader {
 			if (res != null) {
 				readLatest(res);
 			}
+		});
+	}
+
+	/** Game thread: asks the site for new messages from the other worlds. */
+	private void feed(Minecraft mc) {
+		feedInFlight = true;
+		var ops = mc.getConnection().registryAccess().createSerializationContext(JsonOps.INSTANCE);
+		int gen = generation.get();
+		String t = token;
+		exec.execute(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("after", feedAfter);
+				JsonObject res = post("/api/feed", body, t, gen);
+				if (res == null || gen != generation.get()) {
+					return;
+				}
+				boolean first = feedAfter == 0;
+				if (res.has("last")) {
+					feedAfter = Math.max(feedAfter, res.get("last").getAsLong());
+				}
+				if (first || !res.has("messages")) {
+					return;
+				}
+				for (JsonElement el : res.getAsJsonArray("messages")) {
+					JsonObject m = el.getAsJsonObject();
+					String world = m.has("world") && !m.get("world").isJsonNull() ? m.get("world").getAsString() : "?";
+					String text = m.get("text").getAsString();
+					String json = m.has("json") && !m.get("json").isJsonNull() ? m.get("json").getAsString() : null;
+					OtherChats.show(mc, ops, world, text, json);
+				}
+			} catch (Throwable e) {
+				PepeChat.LOG.debug("feed failed", e);
+			} finally {
+				feedInFlight = false;
+			}
+		});
+	}
+
+	/** Changes or just reads the world choice; the callback gets the site's answer (null on failure). */
+	public void feedWorlds(JsonObject action, java.util.function.Consumer<JsonObject> done) {
+		int gen = generation.get();
+		exec.execute(() -> {
+			JsonObject res = null;
+			try {
+				for (int i = 0; i < 20 && token == null && gen == generation.get(); i++) {
+					Thread.sleep(500);
+				}
+				if (token != null) {
+					res = post("/api/feed/worlds", action, token, gen);
+					if (res != null && res.has("worlds")) {
+						boolean any = false;
+						for (JsonElement w : res.getAsJsonArray("worlds")) {
+							any |= w.getAsJsonObject().get("on").getAsBoolean();
+						}
+						if (any && !feedOn) {
+							feedAfter = 0; // start from now, not from the last time it was on
+						}
+						feedOn = any;
+					}
+				}
+			} catch (Throwable ignored) {
+			}
+			done.accept(res);
 		});
 	}
 

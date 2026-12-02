@@ -48,6 +48,13 @@ public abstract class ClientPacketListenerMixin {
 		}
 	}
 
+	@Inject(method = "sendUnattendedCommand", at = @At("HEAD"), cancellable = true)
+	private void pepechat$click(String command, net.minecraft.client.gui.screens.Screen screen, CallbackInfo ci) {
+		if (me.vadyanik.pepechat.PepeChat.onClickCommand(command)) {
+			ci.cancel();
+		}
+	}
+
 	@Inject(method = "handleTabListCustomisation", at = @At(value = "INVOKE", target = ENSURE, shift = At.Shift.AFTER))
 	private void pepechat$tab(ClientboundTabListPacket packet, CallbackInfo ci) {
 		Capture.onTabList(packet.header(), packet.footer());
