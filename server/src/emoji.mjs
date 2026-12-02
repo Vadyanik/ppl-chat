@@ -39,7 +39,8 @@ export class EmojiStore {
 		if (!v) return;
 		const file = v.files.find((f) => f.primary) || v.files[0];
 		const id = v.id + ':' + (file.hashes?.sha1 || file.url);
-		if (this.data.source === id) return;
+		const hasNames = Object.values(this.data.glyphs || {})[0]?.name !== undefined;
+		if (this.data.source === id && hasNames) return;
 		this.log(`downloading ${v.version_number}`);
 		const zipRes = await fetch(file.url, { headers: { 'User-Agent': UA } });
 		if (!zipRes.ok) throw new Error('download ' + zipRes.status);
@@ -82,6 +83,7 @@ export class EmojiStore {
 					row.forEach((c, rx) => {
 						if (c === '\u0000' || c === ' ' || glyphs[c]) return; // first provider wins, like in the game
 						glyphs[c] = {
+							name: rel.split('/').pop().replace(/\.png$/, ''),
 							img: sha,
 							w: size.w,
 							h: size.h,

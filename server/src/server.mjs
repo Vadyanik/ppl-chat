@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.mjs';
 import { classify, skinsFromJson, slimJson } from './parse.mjs';
 import { EmojiStore } from './emoji.mjs';
+import { startTelegram } from './telegram.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.resolve(HERE, '../public');
@@ -160,7 +161,9 @@ function worldFromHeader(h) {
 	return null;
 }
 
+let telegram = { onMessage() {} };
 function broadcast(event, data) {
+	if (event === 'msg') telegram.onMessage(data);
 	const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 	for (const res of sse) res.write(payload);
 }
@@ -506,8 +509,11 @@ function trackEvent(key, on, ts) {
 	const r = q.insertMsg.run(ts, 'track', world, null, null, on ? 'start' : 'stop', on ? 'start' : 'stop', null, 'track:' + key + ':' + ts, 1);
 	broadcast('msg', rowToMsg(q.getMsg.get(Number(r.lastInsertRowid))));
 }
+const STARTED = Date.now();
 function updateTracking(status) {
 	const now = Date.now();
+	// sessions live in memory: give the mods a minute to log in again after a restart
+	if (now - STARTED < 60_000) return;
 	const current = { [TRACK_KEY]: status.globalTracked };
 	for (const w of status.worlds) current[w.name] = w.tracked;
 	let changed = false;
@@ -1039,6 +1045,22 @@ const server = http.createServer(async (req, res) => {
 		log('error', p, e.message);
 		if (!res.headersSent) send(res, 500, { error: 'internal' });
 	}
+});
+
+telegram = startTelegram({
+	token: process.env.TELEGRAM_TOKEN,
+	site: process.env.SITE_URL || 'https://pepechat.vadyanik.me',
+	log,
+	kv: { get: (k) => q.kvGet.get(k)?.v, set: (k, v) => q.kvSet.run(k, v) },
+	getStatus: buildStatus,
+	getStats: stats,
+	getTop: top,
+	search: (params) => queryMessages(params, false),
+	emojiNames: () => {
+		const out = {};
+		for (const [c, g] of Object.entries(emoji.json().glyphs || {})) if (g.name) out[c] = g.name;
+		return out;
+	},
 });
 
 server.listen(PORT, HOST, () => log(`pepechat listening on ${HOST}:${PORT}`));
