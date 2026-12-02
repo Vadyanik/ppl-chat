@@ -51,7 +51,7 @@ export async function renderStats(body, status) {
 		</div>
 		<div class="top" id="top-list"></div>
 		<h3>Где больше пишут</h3>
-		<p class="gray">Считается только время, когда в мире был кто-то с модом. «На игрока» — сколько в среднем пишет один игрок за час: так миры с разным онлайном можно честно сравнить.</p>
+		<p class="gray">Сколько текста проходит через чат за час. Считается только время, когда в мире был кто-то с модом, поэтому миры можно сравнивать честно.</p>
 		<div class="rates-table" id="rates-table"></div>
 		<h3>Миры</h3>
 		<div class="worlds-table" id="worlds-table"></div>
@@ -99,13 +99,13 @@ export async function renderStats(body, status) {
 	const fmt1 = (x) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10).toLocaleString('ru-RU');
 	const rates = (st.rates || []).filter((r) => r.hours > 0).sort((a, b) => b.perHour - a.perHour);
 	wrap.querySelector('#rates-table').innerHTML =
-		'<span class="yellow">Чат</span><span class="yellow v">Сообщ. в час</span><span class="yellow v">На игрока в час</span><span class="yellow v">Средний онлайн</span><span class="yellow v">Записано</span>' +
+		'<span class="yellow">Чат</span><span class="yellow v">Сообщений в час</span><span class="yellow v">Символов в час</span><span class="yellow v">Записано</span>' +
 		rates.map((r) => {
 			const few = r.hours < 1;
 			const cls = few ? ' class="dim"' : '';
 			const name = r.global ? 'Глобальный' : wname(r.name);
 			const tip = few ? ' title="Записано меньше часа — цифры пока неточные"' : '';
-			return `<span${cls}${tip}>${esc(name)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.perHour)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.perPlayerHour)}</span><span class="v${few ? ' dim' : ''}">${r.global ? '—' : fmt1(r.avgOnline)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.hours)} ч</span>`;
+			return `<span${cls}${tip}>${esc(name)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.perHour)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.charsPerHour)}</span><span class="v${few ? ' dim' : ''}">${fmt1(r.hours)} ч</span>`;
 		}).join('');
 
 	for (const el of wrap.querySelectorAll('.word')) el.onclick = () => go(el.dataset.w);
