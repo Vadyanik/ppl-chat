@@ -2,7 +2,9 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-version = project.mod_version
+// Test builds for the owner get a 4th number (1.0.5.1, 1.0.5.2...); releases use dev_build=0.
+def devBuild = (project.findProperty("dev_build") ?: "0").toString().toInteger()
+version = devBuild > 0 ? "${project.mod_version}.${devBuild}" : project.mod_version
 group = project.maven_group
 
 base {
