@@ -12,7 +12,10 @@ const LEGACY_NAMES = Object.keys(NAMED);
 let LANG = {};
 let EMOJI = {};
 export function setLang(l) { LANG = l || {}; }
-export function setEmoji(e) { EMOJI = (e && e.glyphs) || {}; }
+/** Later packs override earlier ones, so pass the PepeLand pack last. */
+export function setEmoji(...packs) {
+	EMOJI = Object.assign({}, ...packs.map((p) => (p && p.glyphs) || {}));
+}
 
 export function colorOf(c) {
 	if (!c) return null;
@@ -148,6 +151,10 @@ export function head(skin, name) {
 	h.className = 'head';
 	const url = skin || `https://mc-heads.net/skin/${encodeURIComponent(name || 'steve')}`;
 	h.style.setProperty('--skin', `url("${url}")`);
+	if (name) {
+		h.dataset.name = name;
+		h.title = name;
+	}
 	return h;
 }
 

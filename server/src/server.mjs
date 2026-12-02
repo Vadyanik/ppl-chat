@@ -13,6 +13,8 @@ const PORT = +(process.env.PORT || 8792);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = process.env.DATA_DIR || path.resolve(HERE, '../data');
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+// Minecraft accounts with full access on the site (ban_word).
+const ADMIN_UUIDS = new Set((process.env.ADMIN_UUIDS || '3d3817c8-a963-426a-88ea-7aa0313963eb').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 const REPO = process.env.GITHUB_REPO || 'Vadyanik/ppl-chat';
 const DEV_AUTH = process.env.DEV_AUTH === '1'; // skips Mojang check, local testing only
 
@@ -20,14 +22,37 @@ const ONLINE_MS = 50_000;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const db = openDb(DATA);
-const emoji = new EmojiStore(DATA, log);
+// The PepeLand pack always wins over the optional Twemoji packs (merged in the browser).
+const emojiPacks = {
+	pepeland: new EmojiStore(DATA, log, 'pepelandrp', 'pepeland'),
+	twemoji9: new EmojiStore(DATA, log, 'pixel-twemoji-9x', 'twemoji9'),
+	twemoji18: new EmojiStore(DATA, log, 'pixel-twemoji-18x', 'twemoji18'),
+};
+const emoji = emojiPacks.pepeland;
 
 // ---------- prepared statements ----------
 const q = {
 	findByKey: db.prepare('SELECT id, ts, ch, json, text, visible, reporters, world FROM messages WHERE key = ? ORDER BY id DESC LIMIT 1'),
 	insertMsg: db.prepare(`INSERT INTO messages (ts, ch, world, sender, sender_uuid, text, text_lc, json, key, visible, reporters)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`),
-	addReporter: db.prepare('INSERT OR IGNORE INTO message_reporters (message_id, uuid) VALUES (?, ?)'),
+	addReporter: db.prepare('INSERT OR IGNORE INTO message_reporters (message_id, uuid, hash) VALUES (?, ?, ?)'),
+	addVariant: db.prepare('INSERT OR IGNORE INTO message_variants (message_id, hash, text, json) VALUES (?, ?, ?, ?)'),
+	variantVotes: db.prepare(`SELECT r.hash, COUNT(*) n, v.text, v.json FROM message_reporters r
+		JOIN message_variants v ON v.message_id = r.message_id AND v.hash = r.hash
+		WHERE r.message_id = ? GROUP BY r.hash ORDER BY n DESC`),
+	setExpected: db.prepare('UPDATE messages SET expected = ?, checked = 0 WHERE id = ?'),
+	toCheck: db.prepare("SELECT id, visible FROM messages WHERE checked = 0 AND ts < ? LIMIT 500"),
+	markChecked: db.prepare('UPDATE messages SET checked = 1 WHERE id = ?'),
+	reportersOf: db.prepare('SELECT uuid, hash FROM message_reporters WHERE message_id = ?'),
+	expectedOf: db.prepare('SELECT expected FROM messages WHERE id = ?'),
+	trustAdd: db.prepare('UPDATE users SET agree = agree + ?, mismatch = mismatch + ?, unconfirmed = unconfirmed + ? WHERE uuid = ?'),
+	trustGet: db.prepare('SELECT agree, mismatch, unconfirmed, status, status_manual FROM users WHERE uuid = ?'),
+	setStatus: db.prepare('UPDATE users SET status = ?, status_manual = ? WHERE uuid = ?'),
+	setVisible: db.prepare('UPDATE messages SET visible = ? WHERE id = ?'),
+	// player messages that nobody but this user reported
+	setSoloVisible: db.prepare(`UPDATE messages SET visible = ? WHERE ch IN ('global', 'local') AND id IN (
+		SELECT r.message_id FROM message_reporters r WHERE r.uuid = ?
+		AND NOT EXISTS (SELECT 1 FROM message_reporters o WHERE o.message_id = r.message_id AND o.uuid != r.uuid))`),
 	countReporters: db.prepare('SELECT COUNT(*) AS n FROM message_reporters WHERE message_id = ?'),
 	updateReporters: db.prepare('UPDATE messages SET reporters = ?, visible = ? WHERE id = ?'),
 	replaceJson: db.prepare('UPDATE messages SET json = ?, text = ?, world = ? WHERE id = ?'),
@@ -36,13 +61,25 @@ const q = {
 	upsertUser: db.prepare(`INSERT INTO users (uuid, name, first_seen, last_seen, version) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(uuid) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen, version = excluded.version`),
 	touchUser: db.prepare('UPDATE users SET last_seen = ?, msgs = msgs + ? WHERE uuid = ?'),
+	userByUuid: db.prepare('SELECT version, last_seen FROM users WHERE uuid = ?'),
 	countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
-	allUsers: db.prepare('SELECT uuid, name, first_seen, last_seen, version, msgs FROM users ORDER BY last_seen DESC'),
+	allUsers: db.prepare('SELECT uuid, name, first_seen, last_seen, version, msgs, agree, mismatch, unconfirmed, status, status_manual FROM users ORDER BY last_seen DESC'),
 	upsertWorld: db.prepare(`INSERT INTO worlds (name, first_seen, last_seen) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen`),
 	allWorlds: db.prepare('SELECT name, first_seen, last_seen FROM worlds ORDER BY first_seen'),
 	upsertSkin: db.prepare(`INSERT INTO skins (name_lc, name, url, updated) VALUES (?, ?, ?, ?)
 		ON CONFLICT(name_lc) DO UPDATE SET name = excluded.name, url = excluded.url, updated = excluded.updated`),
+	covInsert: db.prepare('INSERT INTO coverage (world, start, "end") VALUES (?, ?, ?)'),
+	covExtend: db.prepare('UPDATE coverage SET "end" = ? WHERE id = ?'),
+	covRange: db.prepare('SELECT world, start, "end" FROM coverage WHERE "end" >= ? AND start <= ? ORDER BY start'),
+	presInsert: db.prepare('INSERT INTO presence (name, name_lc, world, start, "end") VALUES (?, ?, ?, ?, ?)'),
+	presExtend: db.prepare('UPDATE presence SET "end" = ?, name = ? WHERE id = ?'),
+	presRange: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? AND "end" >= ? AND start <= ? ORDER BY start'),
+	presLast: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? ORDER BY "end" DESC LIMIT 1'),
+	webGet: db.prepare('SELECT uuid, name FROM web_sessions WHERE token_hash = ?'),
+	webInsert: db.prepare('INSERT INTO web_sessions (token_hash, uuid, name, created, last_used) VALUES (?, ?, ?, ?, ?)'),
+	webTouch: db.prepare('UPDATE web_sessions SET last_used = ? WHERE token_hash = ?'),
+	webDelete: db.prepare('DELETE FROM web_sessions WHERE token_hash = ?'),
 	kvGet: db.prepare('SELECT v FROM kv WHERE k = ?'),
 	kvSet: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
 };
@@ -148,6 +185,9 @@ function quorum(reporters, world) {
 
 function ingest(s, body) {
 	const now = Date.now();
+	const st = userStatus(s.uuid);
+	if (st === 'blocked') return 0; // silently ignored
+	const suspect = st === 'suspect';
 	const clientNow = typeof body.now === 'number' ? body.now : now;
 	const msgs = Array.isArray(body.msgs) ? body.msgs.slice(0, 300) : [];
 	let accepted = 0;
@@ -167,22 +207,31 @@ function ingest(s, body) {
 
 			const prev = q.findByKey.get(c.key);
 			const window = c.key.startsWith('m:') ? 3_600_000 : 30_000;
+			const hash = contentHash(text);
 			if (prev && Math.abs(prev.ts - ts) < window) {
-				q.addReporter.run(prev.id, s.uuid);
+				q.addReporter.run(prev.id, s.uuid, hash);
+				q.addVariant.run(prev.id, hash, text, json);
 				const n = q.countReporters.get(prev.id).n;
-				const visible = prev.visible || c.publicNow || quorum(n, c.world) ? 1 : 0;
-				// Prefer the version that shows which world a global message came from.
-				if (c.ch === 'global' && c.hasWorldPrefix && !/^\s*\[Мир:/.test(prev.text)) {
+				const visible = prev.visible || (c.publicNow && !suspect) || quorum(n, c.world) ? 1 : 0;
+				// Show the version most reporters agree on.
+				const votes = q.variantVotes.all(prev.id);
+				const best = votes[0];
+				if (best && (votes.length < 2 || best.n > votes[1].n) && best.hash !== contentHash(prev.text)) {
+					q.replaceJson.run(best.json, best.text, prev.world, prev.id);
+				} else if (c.ch === 'global' && c.hasWorldPrefix && hash === contentHash(prev.text) && !/^\s*\[Мир:/.test(prev.text)) {
+					// Prefer the version that shows which world a global message came from.
 					q.replaceJson.run(json, text, c.world, prev.id);
 				}
 				if (n !== prev.reporters || visible !== prev.visible) q.updateReporters.run(n, visible, prev.id);
 				if (visible && !prev.visible) broadcast('msg', rowToMsg(q.getMsg.get(prev.id)));
 				continue;
 			}
-			const visible = c.publicNow ? 1 : 0;
+			const visible = c.publicNow && !suspect ? 1 : 0;
 			const r = q.insertMsg.run(ts, c.ch, c.world, c.sender, c.senderUuid, text, text.toLowerCase(), json, c.key, visible);
 			const id = Number(r.lastInsertRowid);
-			q.addReporter.run(id, s.uuid);
+			q.addReporter.run(id, s.uuid, hash);
+			q.addVariant.run(id, hash, text, json);
+			if (c.key.startsWith('m:')) q.setExpected.run(expectedWitnesses(s, c), id);
 			if (c.world && c.ch !== 'global') q.upsertWorld.run(c.world, now, now);
 			accepted++;
 			if (visible) broadcast('msg', rowToMsg(q.getMsg.get(id)));
@@ -196,12 +245,221 @@ function ingest(s, body) {
 	return accepted;
 }
 
+// ---------- trust: cross-checking reporters ----------
+// Every player message has a server id, so reports of the same message from
+// different mod users can be compared. Agreeing with the others builds trust;
+// sending a different text, or messages nobody else who should have seen them
+// saw, costs trust. Low trust hides a user's unconfirmed messages, very low
+// trust ignores the user completely. An admin can override the status.
+function contentHash(text) {
+	const t = text.replace(/\uFFFC/g, '').replace(/^\s*\[Мир: [^\]]*\]\s*/, '').replace(/\s+/g, ' ').trim();
+	return crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
+}
+
+function userStatus(uuid) {
+	return q.trustGet.get(uuid)?.status || 'ok';
+}
+
+/** How many other mod users were in a position to see this message. */
+function expectedWitnesses(s, c) {
+	const now = Date.now();
+	const others = new Set();
+	for (const o of sessions.values()) {
+		if (o.uuid === s.uuid || now - o.lastSeen > ONLINE_MS || userStatus(o.uuid) === 'blocked') continue;
+		if (c.ch === 'global' || (o.world && o.world === c.world)) others.add(o.uuid);
+	}
+	return others.size;
+}
+
+function reevaluate(uuid) {
+	const t = q.trustGet.get(uuid);
+	if (!t || t.status_manual) return;
+	const bad = t.mismatch * 2 + t.unconfirmed;
+	const good = t.agree;
+	let status = 'ok';
+	if (bad >= 20 && bad > good * 3) status = 'blocked';
+	else if (bad >= 6 && bad > good) status = 'suspect';
+	if (status !== t.status) {
+		q.setStatus.run(status, 0, uuid);
+		q.setSoloVisible.run(status === 'ok' ? 1 : 0, uuid);
+		log(`trust: ${uuid} -> ${status} (agree ${t.agree}, mismatch ${t.mismatch}, unconfirmed ${t.unconfirmed})`);
+	}
+}
+
+// A minute after a message arrives, compare what everybody reported.
+setInterval(() => {
+	const rows = q.toCheck.all(Date.now() - 60_000);
+	if (!rows.length) return;
+	const touched = new Set();
+	db.exec('BEGIN');
+	try {
+		for (const m of rows) {
+			const reps = q.reportersOf.all(m.id);
+			const expected = q.expectedOf.get(m.id).expected;
+			if (reps.length === 1) {
+				if (expected >= 1) {
+					q.trustAdd.run(0, 0, 1, reps[0].uuid);
+					touched.add(reps[0].uuid);
+				}
+			} else {
+				const counts = new Map();
+				for (const r of reps) counts.set(r.hash, (counts.get(r.hash) || 0) + 1);
+				const top = Math.max(...counts.values());
+				const winners = [...counts].filter(([, n]) => n === top);
+				const majority = winners.length === 1 ? winners[0][0] : null;
+				for (const r of reps) {
+					if (!majority) continue; // a tie proves nothing
+					if (r.hash === majority) q.trustAdd.run(1, 0, 0, r.uuid);
+					else q.trustAdd.run(0, 1, 0, r.uuid);
+					touched.add(r.uuid);
+				}
+			}
+			q.markChecked.run(m.id);
+		}
+		db.exec('COMMIT');
+	} catch (e) {
+		db.exec('ROLLBACK');
+		log('trust check failed:', e.message);
+		return;
+	}
+	for (const u of touched) reevaluate(u);
+}, 30_000);
+
+// ---------- website login with a Minecraft account ----------
+// The site hands out a one-time code bound to a nickname; the player confirms it in
+// game with the mod's client command /pepechat login CODE. The mod session is
+// Mojang-verified, so only the owner of that account can confirm it.
+const LOGIN_TTL = 5 * 60_000;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const pendingLogins = new Map(); // nonce -> { code, name_lc, expires, done: {uuid,name} }
+
+function cookies(req) {
+	const out = {};
+	for (const part of (req.headers.cookie || '').split(';')) {
+		const i = part.indexOf('=');
+		if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+	}
+	return out;
+}
+const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+const SECURE = process.env.INSECURE_COOKIES === '1' ? '' : '; Secure';
+
+function webSession(req) {
+	const t = cookies(req).pc_session;
+	if (!t) return null;
+	const h = sha(t);
+	const row = q.webGet.get(h);
+	if (row) q.webTouch.run(Date.now(), h);
+	return row || null;
+}
+
+function pendingFor(req) {
+	const n = cookies(req).pc_pending;
+	const p = n && pendingLogins.get(n);
+	if (!p || p.expires < Date.now()) return null;
+	return { code: 'PC-' + p.code, name: p.name, expires: p.expires };
+}
+
+function confirmLogin(code, uuid, name) {
+	const now = Date.now();
+	for (const p of pendingLogins.values()) {
+		if (p.code === code && !p.done && p.expires >= now && p.name_lc === name.toLowerCase()) {
+			p.done = { uuid, name };
+			return true;
+		}
+	}
+	return false;
+}
+
+function isAdmin(req) {
+	const w = webSession(req);
+	if (w && ADMIN_UUIDS.has(w.uuid.toLowerCase())) return true;
+	const h = req.headers.authorization || '';
+	return !!(
+		ADMIN_TOKEN &&
+		h.startsWith('Bearer ') &&
+		h.length - 7 === ADMIN_TOKEN.length &&
+		crypto.timingSafeEqual(Buffer.from(h.slice(7)), Buffer.from(ADMIN_TOKEN))
+	);
+}
+
+function range(url) {
+	const to = Math.min(+url.searchParams.get('to') || Date.now(), Date.now());
+	const from = Math.max(+url.searchParams.get('from') || to - 7 * 86400_000, to - 62 * 86400_000);
+	return [from, to];
+}
+
+setInterval(() => {
+	const now = Date.now();
+	for (const [k, p] of pendingLogins) if (p.expires < now - 60_000) pendingLogins.delete(k);
+}, 60_000);
+
+// ---------- online history ----------
+// Open intervals are extended while observations keep coming; a gap longer than
+// HIST_GAP starts a new interval, so periods nobody watched stay visibly empty.
+const HIST_GAP = 75_000;
+const HIST_EVERY = 10_000;
+const openCov = new Map(); // world -> { id, end }
+const openPres = new Map(); // name_lc|world -> { id, end }
+const lastHist = new Map(); // world -> ts
+
+function observe(world, players, now) {
+	if ((lastHist.get(world) || 0) > now - HIST_EVERY) return;
+	lastHist.set(world, now);
+	db.exec('BEGIN');
+	try {
+		const c = openCov.get(world);
+		if (c && now - c.end <= HIST_GAP) {
+			q.covExtend.run(now, c.id);
+			c.end = now;
+		} else {
+			const r = q.covInsert.run(world, now, now);
+			openCov.set(world, { id: Number(r.lastInsertRowid), end: now });
+		}
+		for (const p of players) {
+			const k = p.name.toLowerCase() + '|' + world;
+			const o = openPres.get(k);
+			if (o && now - o.end <= HIST_GAP) {
+				q.presExtend.run(now, p.name, o.id);
+				o.end = now;
+			} else {
+				const r = q.presInsert.run(p.name, p.name.toLowerCase(), world, now, now);
+				openPres.set(k, { id: Number(r.lastInsertRowid), end: now });
+			}
+		}
+		db.exec('COMMIT');
+	} catch (e) {
+		db.exec('ROLLBACK');
+		throw e;
+	}
+}
+setInterval(() => {
+	const cut = Date.now() - HIST_GAP;
+	for (const [k, v] of openPres) if (v.end < cut) openPres.delete(k);
+	for (const [k, v] of openCov) if (v.end < cut) openCov.delete(k);
+}, 60_000);
+
+function history(name, from, to) {
+	const lc = name.toLowerCase();
+	return {
+		name: q.presLast.get(lc)?.name || name,
+		from,
+		to,
+		presence: q.presRange.all(lc, from, to).map((r) => ({ world: r.world, start: r.start, end: r.end })),
+		coverage: q.covRange.all(from, to).map((r) => ({ world: r.world, start: r.start, end: r.end })),
+		worlds: q.allWorlds.all().map((w) => ({ name: w.name, first_seen: w.first_seen })),
+	};
+}
+
 // ---------- status ----------
 function buildStatus() {
-	const online = onlineSessions();
+	const online = onlineSessions().filter((s) => userStatus(s.uuid) !== 'blocked');
 	const tracked = new Map(); // world -> freshest session
+	const mods = new Map(); // world -> Set(uuid)
 	for (const s of online) {
 		if (!s.world) continue;
+		if (!mods.has(s.world)) mods.set(s.world, new Set());
+		mods.get(s.world).add(s.uuid);
 		const cur = tracked.get(s.world);
 		if (!cur || (s.playersAt || 0) > (cur.playersAt || 0)) tracked.set(s.world, s);
 	}
@@ -210,6 +468,7 @@ function buildStatus() {
 		return {
 			name: w.name,
 			tracked: !!s,
+			mods: mods.get(w.name)?.size || 0,
 			players: s ? s.players || [] : [],
 		};
 	});
@@ -223,9 +482,49 @@ function buildStatus() {
 	};
 }
 
+// "Nobody with the mod is here any more" / "someone is back" markers in the chat.
+// The time of a stop is the last moment the world was actually watched.
+const TRACK_KEY = '#global';
+let trackState = {};
+try {
+	trackState = JSON.parse(q.kvGet.get('track')?.v || '{}'); // key -> { on, last }
+} catch {}
+function trackEvent(key, on, ts) {
+	const world = key === TRACK_KEY ? null : key;
+	const r = q.insertMsg.run(ts, 'track', world, null, null, on ? 'start' : 'stop', on ? 'start' : 'stop', null, 'track:' + key + ':' + ts, 1);
+	broadcast('msg', rowToMsg(q.getMsg.get(Number(r.lastInsertRowid))));
+}
+function updateTracking(status) {
+	const now = Date.now();
+	const current = { [TRACK_KEY]: status.globalTracked };
+	for (const w of status.worlds) current[w.name] = w.tracked;
+	let changed = false;
+	for (const [key, on] of Object.entries(current)) {
+		const prev = trackState[key];
+		if (on) {
+			if (!prev || !prev.on) {
+				trackEvent(key, true, now);
+				changed = true;
+			}
+			trackState[key] = { on: true, last: now };
+		} else if (prev && prev.on) {
+			trackEvent(key, false, prev.last);
+			trackState[key] = { on: false, last: prev.last };
+			changed = true;
+		}
+	}
+	// persist the last-seen time now and then, so a restart still dates the stop right
+	if (changed || now - (trackState._saved || 0) > 30_000) {
+		trackState._saved = now;
+		q.kvSet.run('track', JSON.stringify(trackState));
+	}
+}
+
 let lastStatusJson = '';
 setInterval(() => {
-	const st = JSON.stringify(buildStatus());
+	const status = buildStatus();
+	updateTracking(status);
+	const st = JSON.stringify(status);
 	if (st !== lastStatusJson) {
 		lastStatusJson = st;
 		broadcast('status', JSON.parse(st));
@@ -237,9 +536,52 @@ setInterval(() => {
 }, 5000);
 
 // ---------- messages query ----------
-function queryMessages(params) {
-	const where = ['m.visible = 1'];
+// Search language:
+//   words            all must appear            -word   must not appear
+//   "a phrase"       exact phrase               /re/    regular expression (case-insensitive)
+//   from:Nick        sender (repeat for OR)     world:"Ресурсы #2"  world (repeat for OR)
+//   in:global|local|system                      after:2026-12-01  before:2026-12-02
+function parseSearch(qs) {
+	const out = { words: [], not: [], regex: [], from: [], world: [], ch: [], after: null, before: null };
+	const re = /(-)?(?:(\w+):)?(?:"([^"]*)"|\/((?:\\.|[^/])+)\/|(\S+))/g;
+	let m;
+	while ((m = re.exec(qs))) {
+		const [, neg, key, quoted, rx, bare] = m;
+		const val = quoted ?? rx ?? bare ?? '';
+		if (rx !== undefined && !key) {
+			out.regex.push(rx);
+			continue;
+		}
+		const k = (key || '').toLowerCase();
+		if (k === 'from' || k === 'nick' || k === 'ник') out.from.push(val);
+		else if (k === 'world' || k === 'мир') out.world.push(val);
+		else if (k === 'in' || k === 'chat' || k === 'чат') out.ch.push(...val.toLowerCase().split('|').map((x) => ({ g: 'global', 'глобальный': 'global', l: 'local', 'локальный': 'local', s: 'system', 'система': 'system' })[x] || x));
+		else if (k === 'after' || k === 'since' || k === 'после') out.after = Date.parse(val) || null;
+		else if (k === 'before' || k === 'until' || k === 'до') out.before = Date.parse(val) ? Date.parse(val) + 86400_000 : null;
+		else if (val) (neg ? out.not : out.words).push(key && rx === undefined && quoted === undefined ? key + ':' + val : val);
+	}
+	return out;
+}
+
+const DANGEROUS_RE = /\([^)]*[+*][^)]*\)\s*[+*{]|\\\d/;
+function regexOk(r) {
+	if (r.length > 150 || DANGEROUS_RE.test(r)) return false;
+	try {
+		new RegExp(r, 'iu');
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function likeArg(w) {
+	return '%' + w.toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+}
+
+function queryMessages(params, admin) {
+	const where = [];
 	const args = [];
+	if (!(admin && params.get('hidden') === '1')) where.push('m.visible = 1');
 	const before = parseInt(params.get('before') || '', 10);
 	if (before > 0) {
 		where.push('m.id < ?');
@@ -253,7 +595,7 @@ function queryMessages(params) {
 	const f = (params.get('f') || '').split(',').filter(Boolean);
 	if (f.length) {
 		const parts = [];
-		if (f.includes('g')) parts.push("m.ch = 'global'");
+		if (f.includes('g')) parts.push("(m.ch = 'global' OR (m.ch = 'track' AND m.world IS NULL))");
 		const ws = f.filter((x) => x.startsWith('w:')).map((x) => x.slice(2));
 		if (ws.length) {
 			parts.push(`(m.ch != 'global' AND m.world IN (${ws.map(() => '?').join(',')}))`);
@@ -261,21 +603,154 @@ function queryMessages(params) {
 		}
 		where.push(parts.length ? '(' + parts.join(' OR ') + ')' : '0');
 	}
-	const search = (params.get('q') || '').trim().toLowerCase().slice(0, 100);
-	if (search) {
-		where.push("(m.text_lc LIKE ? ESCAPE '\\' OR lower(m.sender) = ?)");
-		args.push('%' + search.replace(/[\\%_]/g, (c) => '\\' + c) + '%', search);
+	const s = parseSearch((params.get('q') || '').slice(0, 300));
+	if ((params.get('q') || '').trim()) where.push("m.ch != 'track'");
+	for (const w of s.words) {
+		where.push("m.text_lc LIKE ? ESCAPE '\\'");
+		args.push(likeArg(w));
+	}
+	for (const w of s.not) {
+		where.push("m.text_lc NOT LIKE ? ESCAPE '\\'");
+		args.push(likeArg(w));
+	}
+	for (const r of s.regex) {
+		if (!regexOk(r)) return { error: 'Неверное или слишком сложное регулярное выражение: /' + r + '/' };
+		where.push('m.text REGEXP ?');
+		args.push(r);
+	}
+	if (s.from.length) {
+		where.push(`(${s.from.map(() => 'm.sender = ? COLLATE NOCASE').join(' OR ')})`);
+		args.push(...s.from);
+	}
+	if (s.world.length) {
+		where.push(`(${s.world.map(() => 'm.world = ? COLLATE NOCASE').join(' OR ')})`);
+		args.push(...s.world);
+	}
+	if (s.ch.length) {
+		where.push(`m.ch IN (${s.ch.map(() => '?').join(',')})`);
+		args.push(...s.ch);
+	}
+	if (s.after) {
+		where.push('m.ts >= ?');
+		args.push(s.after);
+	}
+	if (s.before) {
+		where.push('m.ts < ?');
+		args.push(s.before);
 	}
 	const limit = Math.min(Math.max(parseInt(params.get('limit') || '100', 10) || 100, 1), 300);
 	const order = after > 0 ? 'ASC' : 'DESC';
 	const rows = db
 		.prepare(
-			`SELECT m.id, m.ts, m.ch, m.world, m.sender, m.text, m.json, s.url AS skin
+			`SELECT m.id, m.ts, m.ch, m.world, m.sender, m.text, m.json, m.visible, s.url AS skin
 			 FROM messages m LEFT JOIN skins s ON s.name_lc = lower(m.sender)
-			 WHERE ${where.join(' AND ')} ORDER BY m.id ${order} LIMIT ?`,
+			 ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY m.id ${order} LIMIT ?`,
 		)
 		.all(...args, limit);
-	return rows.map(rowToMsg);
+	return { messages: rows.map((r) => ({ ...rowToMsg(r), ...(r.visible ? {} : { hidden: true }) })) };
+}
+
+// ---------- tops & stats ----------
+const PERIODS = { day: 86400_000, week: 7 * 86400_000, month: 30 * 86400_000 };
+
+function top(params) {
+	const where = ["visible = 1", "ch IN ('global','local')", 'sender IS NOT NULL'];
+	const args = [];
+	const chat = params.get('chat') || 'all';
+	if (chat === 'g') where.push("ch = 'global'");
+	else if (chat === 'local') where.push("ch = 'local'");
+	else if (chat.startsWith('w:')) {
+		where.push("ch = 'local' AND world = ?");
+		args.push(chat.slice(2));
+	} else if (chat.startsWith('from:')) {
+		// global messages written from a given world
+		where.push("ch = 'global' AND world = ?");
+		args.push(chat.slice(5));
+	}
+	const period = PERIODS[params.get('period')];
+	if (period) {
+		where.push('ts >= ?');
+		args.push(Date.now() - period);
+	}
+	const s = parseSearch((params.get('q') || '').slice(0, 200));
+	for (const w of s.words) {
+		where.push("text_lc LIKE ? ESCAPE '\\'");
+		args.push(likeArg(w));
+	}
+	for (const r of s.regex) {
+		if (!regexOk(r)) return { error: 'bad regex' };
+		where.push('text REGEXP ?');
+		args.push(r);
+	}
+	const rows = db
+		.prepare(
+			`SELECT t.sender, t.n, t.last, sk.url AS skin FROM (
+				SELECT MAX(sender) AS sender, COUNT(*) AS n, MAX(ts) AS last FROM messages
+				WHERE ${where.join(' AND ')} GROUP BY sender COLLATE NOCASE ORDER BY n DESC LIMIT 100
+			) t LEFT JOIN skins sk ON sk.name_lc = lower(t.sender)`,
+		)
+		.all(...args);
+	return { top: rows };
+}
+
+let statsCache = { at: 0, data: null };
+function stats() {
+	if (Date.now() - statsCache.at < 60_000) return statsCache.data;
+	const now = Date.now();
+	const dayAgo = now - 86400_000;
+	const monthAgo = now - 30 * 86400_000;
+	const one = (sql, ...a) => db.prepare(sql).get(...a);
+	const data = {
+		totals: {
+			messages: one("SELECT COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").n,
+			global: one("SELECT COUNT(*) n FROM messages WHERE visible = 1 AND ch = 'global'").n,
+			local: one("SELECT COUNT(*) n FROM messages WHERE visible = 1 AND ch = 'local'").n,
+			today: one("SELECT COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ?", dayAgo).n,
+			writers: one("SELECT COUNT(DISTINCT lower(sender)) n FROM messages WHERE visible = 1 AND sender IS NOT NULL").n,
+			writersToday: one('SELECT COUNT(DISTINCT lower(sender)) n FROM messages WHERE visible = 1 AND sender IS NOT NULL AND ts >= ?', dayAgo).n,
+			seenPlayers: one('SELECT COUNT(DISTINCT name_lc) n FROM presence').n,
+			since: one('SELECT MIN(ts) t FROM messages').t,
+		},
+		// messages per day for the last 30 days, split by chat
+		daily: db
+			.prepare(
+				`SELECT CAST((ts - ?) / 86400000 AS INTEGER) d, ch, COUNT(*) n FROM messages
+				 WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? GROUP BY d, ch`,
+			)
+			.all(monthAgo, monthAgo),
+		dailyStart: monthAgo,
+		worlds: db
+			.prepare(
+				`SELECT world, ch, COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND world IS NOT NULL
+				 GROUP BY world, ch ORDER BY n DESC`,
+			)
+			.all(),
+		words: topWords(monthAgo),
+	};
+	statsCache = { at: now, data };
+	return data;
+}
+
+const STOP = new Set('и в не на я что а с то ну как это у но по да так он мне же ты из за все там вот бы от к ли уже меня тут кто где его есть было если или до мы еще ещё просто только тоже нет вы они она для чем же лол'.split(' '));
+function topWords(since) {
+	const counts = new Map();
+	const rows = db.prepare("SELECT text FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? ORDER BY id DESC LIMIT 20000").all(since);
+	for (const r of rows) {
+		const body = r.text.replace(/^.*?:\s/, '');
+		for (const w of body.toLowerCase().match(/[a-zа-яё0-9]{3,}/giu) || []) {
+			if (STOP.has(w)) continue;
+			counts.set(w, (counts.get(w) || 0) + 1);
+		}
+	}
+	return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40);
+}
+
+function hourly() {
+	// 10-minute buckets; the browser folds them into hours of its own timezone
+	const since = Date.now() - 30 * 86400_000;
+	return db
+		.prepare("SELECT (ts / 600000) * 600000 AS t, COUNT(*) n FROM messages WHERE visible = 1 AND ch IN ('global', 'local') AND ts >= ? GROUP BY t")
+		.all(since);
 }
 
 // ---------- GitHub release ----------
@@ -303,7 +778,7 @@ function schedule(fn, everyMs, name) {
 	setInterval(run, everyMs);
 }
 schedule(refreshRelease, 10 * 60_000, 'release');
-schedule(() => emoji.refresh(), 6 * 3600_000, 'emoji');
+for (const [id, store] of Object.entries(emojiPacks)) schedule(() => store.refresh(), 6 * 3600_000, 'emoji ' + id);
 
 // ---------- static ----------
 const MIME = {
@@ -347,6 +822,7 @@ setInterval(() => hits.clear(), 10 * 60_000);
 const server = http.createServer(async (req, res) => {
 	const url = new URL(req.url, 'http://x');
 	const p = url.pathname;
+	if (process.env.DEBUG_REQ) { const t0 = Date.now(); res.on('finish', () => log('req', req.method, req.url.slice(0, 60), res.statusCode, Date.now() - t0 + 'ms')); }
 	const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 	try {
 		if (req.method === 'POST' && p.startsWith('/api/')) {
@@ -373,18 +849,77 @@ const server = http.createServer(async (req, res) => {
 				const token = crypto.randomBytes(24).toString('hex');
 				sessions.set(token, { uuid, name: prof.name, version, world: null, lastSeen: now, players: [], playersAt: 0 });
 				log(`auth: ${prof.name} (${version})`);
-				return send(res, 200, { token, latest: release.version });
+				return send(res, 200, { token, latest: release.version, standing: userStatus(uuid) });
+			}
+			if (p === '/api/web/login') {
+				if (limited(ip, 'weblogin', 20, 600_000)) return send(res, 429, { error: 'slow down' });
+				const body = await readJson(req, 2000);
+				const name = str(body.name, 20);
+				if (!name || !/^[A-Za-z0-9_]{1,20}$/.test(name)) return send(res, 400, { error: 'bad name' });
+				let code = '';
+				for (const b of crypto.randomBytes(6)) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+				const nonce = crypto.randomBytes(24).toString('hex');
+				pendingLogins.set(nonce, { code, name, name_lc: name.toLowerCase(), expires: Date.now() + LOGIN_TTL, done: null });
+				return send(res, 200, { code: 'PC-' + code, expires: Date.now() + LOGIN_TTL }, {
+					'Set-Cookie': `pc_pending=${nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${SECURE}`,
+				});
+			}
+			if (p === '/api/web/poll') {
+				const n = cookies(req).pc_pending;
+				const pl = n && pendingLogins.get(n);
+				if (!pl || pl.expires < Date.now()) return send(res, 200, { state: 'expired' });
+				if (!pl.done) return send(res, 200, { state: 'waiting' });
+				pendingLogins.delete(n);
+				const token = crypto.randomBytes(32).toString('hex');
+				const now = Date.now();
+				q.webInsert.run(sha(token), pl.done.uuid, pl.done.name, now, now);
+				log(`web login: ${pl.done.name}`);
+				return send(res, 200, { state: 'ok', name: pl.done.name }, {
+					'Set-Cookie': [
+						`pc_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${SECURE}`,
+						`pc_pending=; Path=/; Max-Age=0${SECURE}`,
+					],
+				});
+			}
+			if (p === '/api/web/logout') {
+				const t = cookies(req).pc_session;
+				if (t) q.webDelete.run(sha(t));
+				return send(res, 200, { ok: 1 }, { 'Set-Cookie': `pc_session=; Path=/; Max-Age=0${SECURE}` });
+			}
+			if (p === '/api/admin/status') {
+				if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
+				const body = await readJson(req, 2000);
+				const status = ['ok', 'trusted', 'suspect', 'blocked', 'auto'].includes(body.status) ? body.status : null;
+				const uuid = str(body.uuid, 40);
+				if (!status || !uuid) return send(res, 400, { error: 'bad request' });
+				if (status === 'auto') {
+					q.setStatus.run('ok', 0, uuid);
+					q.setSoloVisible.run(1, uuid);
+					reevaluate(uuid);
+				} else {
+					q.setStatus.run(status, 1, uuid);
+					q.setSoloVisible.run(status === 'ok' || status === 'trusted' ? 1 : 0, uuid);
+				}
+				log(`admin: ${uuid} -> ${status}`);
+				return send(res, 200, { ok: 1 });
 			}
 			const s = session(req);
 			if (!s) return send(res, 401, { error: 'auth' });
+			if (p === '/api/link') {
+				const body = await readJson(req, 2000);
+				const code = String(body.code || '').toUpperCase().replace(/^PC-/, '');
+				const ok = /^[A-Z2-9]{6}$/.test(code) && confirmLogin(code, s.uuid, s.name);
+				return send(res, 200, { ok });
+			}
 			s.lastSeen = Date.now();
 			if (p === '/api/ingest') {
 				const body = await readJson(req);
 				const n = ingest(s, body);
-				return send(res, 200, { ok: n, latest: release.version });
+				return send(res, 200, { ok: n, latest: release.version, standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/presence') {
 				const body = await readJson(req);
+				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: release.version, standing: 'blocked' });
 				const w = cleanWorld(body.world);
 				if (w) {
 					s.world = w;
@@ -403,7 +938,8 @@ const server = http.createServer(async (req, res) => {
 				}
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
-				return send(res, 200, { ok: 1, latest: release.version });
+				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
+				return send(res, 200, { ok: 1, latest: release.version, standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
@@ -414,10 +950,42 @@ const server = http.createServer(async (req, res) => {
 
 		if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method');
 
-		if (p === '/api/messages') return send(res, 200, { messages: queryMessages(url.searchParams) });
+		if (p === '/api/messages') {
+			const r = queryMessages(url.searchParams, isAdmin(req));
+			return send(res, r.error ? 400 : 200, r);
+		}
+		if (p === '/api/top') {
+			const r = top(url.searchParams);
+			return send(res, r.error ? 400 : 200, r);
+		}
+		if (p === '/api/stats') return send(res, 200, { ...stats(), hourly: hourly() });
 		if (p === '/api/status') return send(res, 200, buildStatus());
+		if (p === '/api/me') {
+			const w = webSession(req);
+			if (!w) return send(res, 200, { name: null, pending: pendingFor(req) });
+			// The mod version is only trusted if the mod was seen after the latest release came out.
+			const u = q.userByUuid.get(w.uuid);
+			const published = Date.parse(release.published || '') || 0;
+			const upToDate = !!(u && release.version && u.version === release.version && u.last_seen >= published);
+			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, upToDate });
+		}
+		if (p === '/api/me/history') {
+			const w = webSession(req);
+			if (!w) return send(res, 401, { error: 'login' });
+			return send(res, 200, history(w.name, ...range(url)));
+		}
+		if (p === '/api/admin/history') {
+			if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
+			const name = (url.searchParams.get('name') || '').trim();
+			if (!/^[A-Za-z0-9_]{1,20}$/.test(name)) return send(res, 400, { error: 'bad name' });
+			return send(res, 200, history(name, ...range(url)));
+		}
 		if (p === '/api/version') return send(res, 200, { version: release.version, download: '/download', page: release.page });
-		if (p === '/api/emoji') return send(res, 200, emoji.json(), { 'Cache-Control': 'public, max-age=600' });
+		if (p === '/api/emoji') {
+			const store = emojiPacks[url.searchParams.get('pack') || 'pepeland'];
+			if (!store) return send(res, 404, { error: 'unknown pack' });
+			return send(res, 200, store.json(), { 'Cache-Control': 'public, max-age=600' });
+		}
 		if (p === '/api/stream') {
 			res.writeHead(200, {
 				'Content-Type': 'text/event-stream; charset=utf-8',
@@ -432,16 +1000,7 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 		if (p === '/api/admin/users') {
-			const h = req.headers.authorization || '';
-			const ok =
-				ADMIN_TOKEN &&
-				h.startsWith('Bearer ') &&
-				h.length - 7 === ADMIN_TOKEN.length &&
-				crypto.timingSafeEqual(Buffer.from(h.slice(7)), Buffer.from(ADMIN_TOKEN));
-			if (!ok) {
-				limited(ip, 'admin', 1, 1);
-				return send(res, 401, { error: 'auth' });
-			}
+			if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
 			const online = new Map(onlineSessions().map((s) => [s.uuid, s]));
 			const users = q.allUsers.all().map((u) => ({
 				...u,

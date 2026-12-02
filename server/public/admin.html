@@ -15,45 +15,58 @@
 	th, td { text-align: left; padding: var(--px) calc(4 * var(--px)); white-space: nowrap; text-shadow: var(--px) var(--px) 0 var(--sh); }
 	th { color: #ffff55; --sh: #3f3f15; font-weight: normal; }
 	tr:nth-child(even) td { background: rgba(255, 255, 255, .05); }
+	tbody tr { cursor: pointer; }
+	tbody tr:hover td { background: rgba(255, 255, 255, .12); }
 	.on { color: #55ff55; --sh: #153f15; }
 	.off { color: #555; --sh: #151515; }
 	.gray { color: #aaa; --sh: #2a2a2a; }
 	.err { color: #ff5555; --sh: #3f1515; }
 	.scroll { overflow-x: auto; }
+	.st-ok { color: #fff; --sh: #3f3f3f; } .st-trusted { color: #55ffff; --sh: #153f3f; } .st-suspect { color: #ffaa00; --sh: #3f2a00; } .st-blocked { color: #ff5555; --sh: #3f1515; }
+	td .mc-btn { height: calc(12 * var(--px)); min-width: calc(70 * var(--px)); border-width: calc(2 * var(--px)); border-image-width: calc(2 * var(--px)); padding: 0 calc(3 * var(--px)); }
+	.legend-trust { margin-top: calc(6 * var(--px)); }
 	p { text-shadow: var(--px) var(--px) 0 var(--sh); }
 </style>
 </head>
 <body>
 <div class="wrap">
 	<h1 class="mc-title">PepeChat — игроки с модом</h1>
-	<div class="login" id="login">
-		<input class="mc-input" id="token" type="password" placeholder="Админ-токен" autocomplete="current-password">
+	<div class="login" id="login" hidden>
+		<input class="mc-input" id="token" type="password" placeholder="Админ-токен (или войди как ban_word на главной)" autocomplete="current-password">
 		<button class="mc-btn" id="go">Войти</button>
 	</div>
+	<div class="login" id="hist-form" hidden>
+		<input class="mc-input" id="hist-name" placeholder="Ник игрока — история онлайна" spellcheck="false">
+		<button class="mc-btn" id="hist-go">Показать</button>
+		<a class="mc-btn" href="/">На сайт</a>
+	</div>
+	<div id="hist" class="screen-body text" style="background:none;padding:0"></div>
 	<p id="msg" class="gray"></p>
 	<div class="scroll"><table id="table" hidden>
-		<thead><tr><th></th><th>Ник</th><th>Мир</th><th>Версия</th><th>Сообщений</th><th>Был</th><th>Впервые</th></tr></thead>
+		<thead><tr><th></th><th>Ник</th><th>Мир</th><th>Версия</th><th>Сообщений</th><th>Доверие</th><th>Статус</th><th>Был</th><th>Впервые</th></tr></thead>
 		<tbody id="rows"></tbody>
 	</table></div>
+	<p class="gray legend-trust">Доверие: ✓ — сообщение совпало с тем, что прислали другие; ✗ — текст отличался от остальных; ? — сообщение никто больше не подтвердил, хотя должен был. «Подозрительный»: одиночные сообщения скрыты до подтверждения. «Заблокирован»: данные игнорируются. Статус ставится автоматически, пока не задан вручную.</p>
 </div>
 <script type="module">
 	import { head } from '/render.js';
+	import { renderHistory } from '/history.js';
 	const $ = (id) => document.getElementById(id);
 	const fmt = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 	let token = '';
 	try { token = localStorage.getItem('pepechat.admin') || ''; } catch {}
 
 	async function load() {
-		if (!token) return;
-		const res = await fetch('/api/admin/users', { headers: { Authorization: 'Bearer ' + token } });
+		const res = await fetch('/api/admin/users', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
 		if (res.status === 401) {
-			$('msg').className = 'err';
-			$('msg').textContent = 'Неверный токен';
+			$('msg').className = token ? 'err' : 'gray';
+			$('msg').textContent = token ? 'Неверный токен' : 'Нет доступа: войди на сайте как администратор.';
 			$('login').hidden = false;
 			return;
 		}
 		const { users } = await res.json();
 		$('login').hidden = true;
+		$('hist-form').hidden = false;
 		$('table').hidden = false;
 		const online = users.filter((u) => u.online).length;
 		$('msg').className = 'gray';
@@ -68,20 +81,59 @@
 				u.online ? (u.world || '?') : '—',
 				u.version || '?',
 				String(u.msgs),
+				`✓${u.agree} ✗${u.mismatch} ?${u.unconfirmed}`,
+				'',
 				u.online ? 'сейчас' : fmt.format(u.last_seen),
 				fmt.format(u.first_seen),
 			];
 			cells.forEach((c, i) => {
 				const td = document.createElement('td');
 				if (i === 0) td.append(head(null, u.name));
+				else if (i === 6) td.append(statusButton(u));
 				else td.textContent = c;
 				if (i === 1 || i === 2) td.className = u.online ? 'on' : 'off';
-				else if (i > 2) td.className = 'gray';
+				else if (i > 2 && i !== 6) td.className = 'gray';
+				if (i === 5) td.title = 'совпал с другими / разошёлся с другими / никто не подтвердил';
 				tr.append(td);
 			});
 			rows.append(tr);
 		}
 	}
+
+	const STATUS = { ok: 'Норм', trusted: 'Доверенный', suspect: 'Подозрительный', blocked: 'Заблокирован' };
+	const CYCLE = ['auto', 'trusted', 'blocked'];
+	function statusButton(u) {
+		const b = document.createElement('button');
+		b.className = 'mc-btn st-' + u.status;
+		b.textContent = STATUS[u.status] + (u.status_manual ? ' (вручную)' : '');
+		b.title = 'Клик: авто → доверенный → заблокирован';
+		b.onclick = async (e) => {
+			e.stopPropagation();
+			const cur = u.status_manual ? u.status : 'auto';
+			const next = CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length];
+			await fetch('/api/admin/status', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+				body: JSON.stringify({ uuid: u.uuid, status: next }),
+			});
+			load();
+		};
+		return b;
+	}
+
+	async function showHistory(name) {
+		$('hist-name').value = name;
+		const r = await fetch('/api/admin/history?name=' + encodeURIComponent(name), { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+		if (!r.ok) return;
+		renderHistory($('hist'), await r.json());
+		$('hist').scrollIntoView({ behavior: 'smooth' });
+	}
+	$('hist-go').onclick = () => $('hist-name').value.trim() && showHistory($('hist-name').value.trim());
+	$('hist-name').addEventListener('keydown', (e) => e.key === 'Enter' && $('hist-go').click());
+	$('rows').addEventListener('click', (e) => {
+		const tr = e.target.closest('tr');
+		if (tr) showHistory(tr.children[1].textContent);
+	});
 
 	$('go').onclick = () => {
 		token = $('token').value.trim();

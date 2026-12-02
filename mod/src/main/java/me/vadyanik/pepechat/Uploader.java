@@ -55,6 +55,8 @@ public final class Uploader {
 	private volatile long backoffUntil;
 	private volatile String pendingNotice; // latest version to tell the player about
 	private boolean noticeShown;
+	private volatile String standing = "ok"; // trust status the site reports
+	private String standingShown = "ok";
 
 	private long lastFlush;
 	private long lastPresence;
@@ -62,7 +64,10 @@ public final class Uploader {
 	private int lastPlayersHash;
 	private boolean flushing;
 
+	/** New connection to the server (not a switch between its worlds). */
 	public void start() {
+		noticeShown = false;
+		standingShown = "ok";
 		generation.incrementAndGet();
 		queue.clear();
 		token = null;
@@ -109,9 +114,16 @@ public final class Uploader {
 			lastPresence = now;
 			presence(mc.getConnection(), now);
 		}
+		// once per connection, and again if it gets worse during the session
+		if (mc.player != null && !standing.equals(standingShown)) {
+			if ("suspect".equals(standing) || "blocked".equals(standing)) {
+				Standing.show(mc, standing);
+			}
+			standingShown = standing;
+		}
 		if (pendingNotice != null && !noticeShown && mc.player != null) {
 			noticeShown = true;
-			showUpdateNotice(mc, pendingNotice);
+			Nag.show(mc, pendingNotice);
 		}
 	}
 
@@ -149,6 +161,10 @@ public final class Uploader {
 	}
 
 	private void readLatest(JsonObject res) {
+		JsonElement st = res.get("standing");
+		if (st != null && st.isJsonPrimitive()) {
+			standing = st.getAsString();
+		}
 		JsonElement latest = res.get("latest");
 		if (latest != null && latest.isJsonPrimitive()) {
 			String v = latest.getAsString();
@@ -238,6 +254,29 @@ public final class Uploader {
 		});
 	}
 
+	/** Confirms a website login code; the callback runs on the uploader thread. */
+	public void link(String code, java.util.function.Consumer<Boolean> done) {
+		int gen = generation.get();
+		exec.execute(() -> {
+			boolean ok = false;
+			for (int i = 0; i < 20 && token == null && gen == generation.get(); i++) {
+				try {
+					Thread.sleep(500); // still logging in to the site
+				} catch (InterruptedException e) {
+					break;
+				}
+			}
+			String t = token;
+			if (t != null) {
+				JsonObject body = new JsonObject();
+				body.addProperty("code", code);
+				JsonObject res = post("/api/link", body, t, gen);
+				ok = res != null && res.has("ok") && res.get("ok").getAsBoolean();
+			}
+			done.accept(ok);
+		});
+	}
+
 	private static String skinUrl(PlayerInfo info) {
 		try {
 			for (Property prop : info.getProfile().properties().get("textures")) {
@@ -283,20 +322,6 @@ public final class Uploader {
 			backoffUntil = System.currentTimeMillis() + 10_000;
 			return null;
 		}
-	}
-
-	private static void showUpdateNotice(Minecraft mc, String latest) {
-		String url = PepeChat.SITE + "/#download";
-		MutableComponent link = Component.literal("[Скачать]").withStyle(Style.EMPTY
-				.withColor(ChatFormatting.GREEN)
-				.withUnderlined(true)
-				.withClickEvent(new ClickEvent.OpenUrl(URI.create(url)))
-				.withHoverEvent(new HoverEvent.ShowText(Component.literal(url))));
-		Component msg = Component.empty()
-				.append(Component.literal("[PepeChat] ").withStyle(ChatFormatting.GOLD))
-				.append(Component.literal("Вышла новая версия мода: " + latest + " (у тебя " + PepeChat.VERSION + "). ").withStyle(ChatFormatting.YELLOW))
-				.append(link);
-		mc.gui.hud.getChat().addClientSystemMessage(msg);
 	}
 
 	static int compareVersions(String a, String b) {

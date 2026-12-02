@@ -1,4 +1,6 @@
 import { renderComponent, renderInto, setLang, setEmoji, head } from './render.js';
+import { renderHistory } from './history.js';
+import { renderStats } from './stats.js';
 
 const $ = (id) => document.getElementById(id);
 const chat = $('chat');
@@ -49,28 +51,33 @@ function filterParam() {
 
 function matches(m) {
 	if (state.selected.size) {
-		const ok = m.ch === 'global' ? state.selected.has('g') : state.selected.has('w:' + m.world);
+		const globalish = m.ch === 'global' || (m.ch === 'track' && !m.world);
+		const ok = globalish ? state.selected.has('g') : state.selected.has('w:' + m.world);
 		if (!ok) return false;
 	}
-	if (state.search) {
-		const q = state.search.toLowerCase();
-		if (!m.text.toLowerCase().includes(q) && (m.sender || '').toLowerCase() !== q) return false;
-	}
-	return true;
+	// complex searches are evaluated on the server; live lines are only added to plain views
+	return !state.search;
 }
 
 function renderTabs() {
 	const st = state.status;
 	const tabs = $('tabs');
 	tabs.textContent = '';
-	const mk = (label, token, live) => {
+	const mk = (label, token, mods) => {
 		const b = document.createElement('button');
 		b.className = 'tab';
 		if (token === null ? state.selected.size === 0 : state.selected.has(token)) b.classList.add('on');
-		if (live !== undefined) {
+		if (mods !== undefined) {
+			// grey square: nobody with the mod; green number: how many are there
 			const d = document.createElement('i');
-			d.className = 'dot' + (live ? ' live' : '');
-			d.title = live ? 'Отслеживается' : 'Сейчас не отслеживается: нет игроков с модом';
+			if (mods > 0) {
+				d.className = 'mods';
+				d.textContent = mods;
+				d.title = 'Отслеживается: игроков с модом — ' + mods;
+			} else {
+				d.className = 'dot';
+				d.title = 'Не отслеживается: сейчас здесь нет игроков с модом';
+			}
 			b.append(d);
 		}
 		b.append(label);
@@ -85,8 +92,8 @@ function renderTabs() {
 		tabs.append(b);
 	};
 	mk('Всё', null);
-	mk('Глобальный', 'g', st ? st.globalTracked : undefined);
-	for (const w of st ? st.worlds : []) mk(w.name, 'w:' + w.name, w.tracked);
+	mk('Глобальный', 'g', st ? st.modOnline : undefined);
+	for (const w of st ? st.worlds : []) mk(w.name, 'w:' + w.name, w.mods);
 }
 
 // ---------- messages ----------
@@ -104,9 +111,23 @@ function multiWorld() {
 	return state.selected.size === 0 || worlds.length > 1 || (worlds.length === 1 && state.selected.has('g'));
 }
 
+function trackLine(m) {
+	const d = document.createElement('div');
+	d.className = 'day track ' + (m.text === 'start' ? 'on' : 'off');
+	d.dataset.id = m.id;
+	d.dataset.day = dayKey(m.ts);
+	const when = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(m.ts);
+	const where = m.world ? m.world : 'Глобальный чат';
+	d.textContent =
+		'— ' + when + ' · ' + where + ': ' +
+		(m.text === 'start' ? 'появился игрок с модом, чат снова записывается' : 'никого с модом, с этого момента чат не записывается') + ' —';
+	return d;
+}
+
 function buildLine(m) {
+	if (m.ch === 'track') return trackLine(m);
 	const line = document.createElement('div');
-	line.className = 'line';
+	line.className = 'line' + (m.hidden ? ' hidden-msg' : '');
 	line.dataset.id = m.id;
 	line.dataset.day = dayKey(m.ts);
 	line.dataset.k = stackKey(m);
@@ -232,9 +253,11 @@ async function fetchMessages(extra) {
 	const f = filterParam();
 	if (f) p.set('f', f);
 	if (state.search) p.set('q', state.search);
+	if (account.admin && showHidden()) p.set('hidden', '1');
 	const res = await fetch('/api/messages?' + p);
-	if (!res.ok) throw new Error(res.status);
-	return (await res.json()).messages;
+	const j = await res.json().catch(() => ({}));
+	if (!res.ok) throw new Error(j.error || 'Ошибка ' + res.status);
+	return j.messages;
 }
 
 async function reload() {
@@ -258,8 +281,8 @@ async function reload() {
 			lines.append(e);
 		}
 		chat.scrollTop = chat.scrollHeight;
-	} catch {
-		if (gen === state.gen) loader.textContent = 'Не удалось загрузить сообщения';
+	} catch (e) {
+		if (gen === state.gen) loader.textContent = e.message || 'Не удалось загрузить сообщения';
 	}
 }
 
@@ -376,19 +399,184 @@ function renderDownload() {
 		<p class="center gray"><a href="https://github.com/Vadyanik/ppl-chat" target="_blank" rel="noopener">Исходный код на GitHub</a></p>`;
 }
 
+// ---------- settings ----------
+const EMOJI_PACKS = [
+	['twemoji9', 'Pixel Twemoji 9x'],
+	['twemoji18', 'Pixel Twemoji 18x'],
+	['off', 'Выкл'],
+];
+function emojiPref() {
+	try {
+		const v = localStorage.getItem('pepechat.emoji');
+		if (EMOJI_PACKS.some(([id]) => id === v)) return v;
+	} catch {}
+	return 'twemoji9';
+}
+const emojiCache = {};
+function getPack(id) {
+	if (id === 'off') return Promise.resolve(null);
+	return (emojiCache[id] ||= fetch('/api/emoji?pack=' + id).then((r) => r.json()).catch(() => null));
+}
+async function applyEmoji() {
+	const [tw, ppl] = await Promise.all([getPack(emojiPref()), getPack('pepeland')]);
+	setEmoji(tw, ppl);
+}
+function showHidden() {
+	try {
+		return localStorage.getItem('pepechat.hidden') === '1';
+	} catch {
+		return false;
+	}
+}
+function renderSettings() {
+	const cur = EMOJI_PACKS.find(([id]) => id === emojiPref());
+	$('opt-emoji').textContent = 'Эмодзи: ' + cur[1];
+	$('opt-hidden').hidden = !account.admin;
+	$('opt-hidden').textContent = 'Скрытые сообщения: ' + (showHidden() ? 'Показывать' : 'Нет');
+}
+$('opt-hidden').onclick = () => {
+	try {
+		localStorage.setItem('pepechat.hidden', showHidden() ? '0' : '1');
+	} catch {}
+	renderSettings();
+	reload();
+};
+$('opt-emoji').onclick = async () => {
+	const i = EMOJI_PACKS.findIndex(([id]) => id === emojiPref());
+	try {
+		localStorage.setItem('pepechat.emoji', EMOJI_PACKS[(i + 1) % EMOJI_PACKS.length][0]);
+	} catch {}
+	renderSettings();
+	await applyEmoji();
+	reload();
+};
+
+// ---------- account ----------
+const account = { name: null, pending: null, poll: null, admin: false, upToDate: false };
+
+async function loadMe() {
+	try {
+		const me = await fetch('/api/me').then((r) => r.json());
+		account.name = me.name;
+		account.admin = !!me.admin;
+		account.upToDate = !!me.upToDate;
+		account.pending = me.pending || null;
+	} catch {}
+	$('btn-account').textContent = account.name || 'Войти';
+	$('btn-admin').hidden = !account.admin;
+	// no need to nag someone who surely runs the latest mod
+	$('btn-download').hidden = account.upToDate;
+	if (account.pending && !account.name) startPoll();
+}
+
+function startPoll() {
+	clearInterval(account.poll);
+	account.poll = setInterval(async () => {
+		try {
+			const r = await fetch('/api/web/poll', { method: 'POST' }).then((x) => x.json());
+			if (r.state === 'ok') {
+				clearInterval(account.poll);
+				account.pending = null;
+				await loadMe();
+				renderAccount();
+			} else if (r.state === 'expired') {
+				clearInterval(account.poll);
+				account.pending = null;
+				renderAccount();
+			}
+		} catch {}
+	}, 2000);
+}
+
+async function renderAccount() {
+	const body = $('account-body');
+	const buttons = $('account-buttons');
+	if (!account.name) {
+		$('account-title').textContent = 'Вход через Minecraft';
+		buttons.innerHTML = '<button class="mc-btn wide" data-close>Отмена</button>';
+		bindClose();
+		if (!account.pending) {
+			body.innerHTML = `
+				<p class="center">Привяжи свой Minecraft-аккаунт, чтобы видеть свою историю онлайна.</p>
+				<div class="login-row"><input class="mc-input" id="login-name" placeholder="Твой ник" maxlength="20" autocomplete="username" spellcheck="false"><button class="mc-btn" id="login-go">Получить код</button></div>
+				<p class="gray center">Свою статистику видишь только ты. Чужую историю онлайна на сайте посмотреть нельзя.</p>`;
+			const go = async () => {
+				const name = $('login-name').value.trim();
+				if (!/^[A-Za-z0-9_]{1,20}$/.test(name)) return;
+				const r = await fetch('/api/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+				if (!r.ok) return;
+				const j = await r.json();
+				account.pending = { code: j.code, name, expires: j.expires };
+				startPoll();
+				renderAccount();
+			};
+			$('login-go').onclick = go;
+			$('login-name').onkeydown = (e) => e.key === 'Enter' && go();
+			$('login-name').focus();
+			return;
+		}
+		const pd = account.pending;
+		body.innerHTML = `
+			<p class="center">Код для <span class="green">${esc(pd.name)}</span>:</p>
+			<div class="code">${esc(pd.code)}</div>
+			<p>Зайди на PepeLand с аккаунта <span class="green">${esc(pd.name)}</span> и введи в чат:<br><span class="cmd">/pepechat login ${esc(pd.code)}</span></p>
+			<p class="gray">Это команда мода PepeChat: в чат сервера она не отправляется. Мода нет? <a class="green" href="#download">Скачай его</a>.</p>
+			<p class="center gray" id="login-left"></p>`;
+		const tick = () => {
+			const left = Math.max(0, pd.expires - Date.now());
+			const el = $('login-left');
+			if (!el || account.pending !== pd) return;
+			el.textContent = left ? `Код действует ещё ${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}` : 'Код истёк';
+			if (left) setTimeout(tick, 1000);
+		};
+		tick();
+		return;
+	}
+
+	$('account-title').textContent = 'Мой онлайн';
+	buttons.innerHTML = '<button class="mc-btn" id="logout">Выйти</button><button class="mc-btn wide" data-close>Готово</button>';
+	bindClose();
+	$('logout').onclick = async () => {
+		await fetch('/api/web/logout', { method: 'POST' });
+		await loadMe();
+		renderAccount();
+		reload();
+	};
+	body.innerHTML = '<p class="center gray">Загрузка...</p>';
+	let h;
+	try {
+		h = await fetch('/api/me/history').then((r) => (r.ok ? r.json() : Promise.reject()));
+	} catch {
+		body.innerHTML = '<p class="center gray">Не удалось загрузить историю</p>';
+		return;
+	}
+	renderHistory(body, h);
+}
+
 // ---------- screens ----------
 function openFromHash() {
 	const h = location.hash;
 	$('screen-online').hidden = h !== '#online';
 	$('screen-download').hidden = h !== '#download';
+	$('screen-settings').hidden = h !== '#settings';
+	$('screen-account').hidden = h !== '#account';
+	$('screen-stats').hidden = h !== '#stats';
+	$('screen-search').hidden = h !== '#search';
+	if (h === '#stats') renderStats($('stats-body'), state.status);
+	if (h === '#search') renderSearchHelp();
+	if (h === '#account') renderAccount();
+	if (h === '#settings') renderSettings();
 	if (h === '#online') renderOnline();
 	if (h === '#download') renderDownload();
 }
 window.addEventListener('hashchange', openFromHash);
 $('btn-online').onclick = () => (location.hash = '#online');
-for (const b of document.querySelectorAll('[data-close]')) {
-	b.onclick = () => history.pushState('', '', location.pathname + location.search) || openFromHash();
+function bindClose() {
+	for (const b of document.querySelectorAll('[data-close]')) {
+		b.onclick = () => history.pushState('', '', location.pathname + location.search) || openFromHash();
+	}
 }
+bindClose();
 document.addEventListener('keydown', (e) => {
 	if (e.key === 'Escape' && location.hash) {
 		history.pushState('', '', location.pathname + location.search);
@@ -396,7 +584,105 @@ document.addEventListener('keydown', (e) => {
 	}
 });
 
+// ---------- search builder ----------
+function setSearch(q) {
+	$('search').value = q;
+	state.search = q.trim();
+	reload();
+}
+function quote(v) {
+	return /\s/.test(v) ? '"' + v.replace(/"/g, '') + '"' : v;
+}
+function renderSearchHelp() {
+	const worldOpts = [['', 'любой'], ...(state.status?.worlds || []).map((w) => [w.name, w.name])];
+	const chOpts = [['', 'любой'], ['global', 'глобальный'], ['local', 'локальный'], ['system', 'сервер']];
+	$('search-body').innerHTML = `
+		<div class="form">
+			<label>Текст<input class="mc-input" id="sb-text" placeholder="слова через пробел"></label>
+			<label>Без слов<input class="mc-input" id="sb-not" placeholder="эти слова исключить"></label>
+			<label>RegEx<input class="mc-input" id="sb-re" placeholder="например ^продам.*алм"></label>
+			<label>Ник<input class="mc-input" id="sb-from" placeholder="несколько через пробел"></label>
+			<label>Мир<button class="mc-btn" id="sb-world" data-v=""></button></label>
+			<label>Чат<button class="mc-btn" id="sb-ch" data-v=""></button></label>
+			<label>С даты<input class="mc-input" id="sb-after" placeholder="ГГГГ-ММ-ДД" maxlength="10"></label>
+			<label>По дату<input class="mc-input" id="sb-before" placeholder="ГГГГ-ММ-ДД" maxlength="10"></label>
+		</div>
+		<div class="dl-big"><button class="mc-btn wide" id="sb-go">Искать</button></div>
+		<p class="yellow">Можно писать и прямо в строку поиска:</p>
+		<p class="gray"><span class="cmd">слово</span> — все слова должны быть в сообщении<br>
+		<span class="cmd">"точная фраза"</span> · <span class="cmd">-слово</span> — исключить<br>
+		<span class="cmd">/регулярка/</span> — RegEx без учёта регистра, например <span class="cmd">/^(куплю|продам)/</span><br>
+		<span class="cmd">from:Ник</span> — сообщения игрока (можно несколько раз)<br>
+		<span class="cmd">world:"Ресурсы #2"</span> · <span class="cmd">in:global</span> / <span class="cmd">in:local</span> / <span class="cmd">in:system</span><br>
+		<span class="cmd">after:2026-12-01</span> · <span class="cmd">before:2026-12-02</span></p>
+		<p class="gray">Нажми на голову игрока в чате, чтобы найти все его сообщения.</p>`;
+	// Minecraft-style option buttons: click for next value, shift+click for previous
+	const cycle = (id, opts) => {
+		const b = $(id);
+		const show = () => (b.textContent = (opts.find(([v]) => v === b.dataset.v) || opts[0])[1]);
+		show();
+		b.onclick = (e) => {
+			const i = opts.findIndex(([v]) => v === b.dataset.v);
+			b.dataset.v = opts[(i + (e.shiftKey ? opts.length - 1 : 1)) % opts.length][0];
+			show();
+		};
+	};
+	cycle('sb-world', worldOpts);
+	cycle('sb-ch', chOpts);
+	$('sb-go').onclick = () => {
+		const v = (id) => ($(id).dataset.v ?? $(id).value).trim();
+		const parts = [];
+		if (v('sb-text')) parts.push(v('sb-text'));
+		for (const w of v('sb-not').split(/\s+/).filter(Boolean)) parts.push('-' + w);
+		if (v('sb-re')) parts.push('/' + v('sb-re') + '/');
+		for (const n of v('sb-from').split(/[\s,]+/).filter(Boolean)) parts.push('from:' + n);
+		if (v('sb-world')) parts.push('world:' + quote(v('sb-world')));
+		if (v('sb-ch')) parts.push('in:' + v('sb-ch'));
+		if (v('sb-after')) parts.push('after:' + v('sb-after'));
+		if (v('sb-before')) parts.push('before:' + v('sb-before'));
+		history.pushState('', '', location.pathname);
+		openFromHash();
+		setSearch(parts.join(' '));
+	};
+}
+$('btn-search-help').onclick = () => (location.hash = '#search');
+lines.addEventListener('click', (e) => {
+	const h = e.target.closest('.head');
+	if (!h || !h.dataset.name) return;
+	setSearch('from:' + h.dataset.name);
+});
+window.pepechatSearch = setSearch;
+
 // ---------- tooltips ----------
+// Server hovers include hints that do nothing on the site (Shift+click to DM).
+const USELESS_TIP = /Shift\s*\+\s*ЛКМ/;
+function plainOf(n) {
+	if (n == null) return '';
+	if (typeof n !== 'object') return String(n);
+	if (Array.isArray(n)) return n.map(plainOf).join('');
+	return (n.text ?? '') + (n.translate ?? '') + (n.extra || []).map(plainOf).join('');
+}
+function cleanTip(node) {
+	if (Array.isArray(node)) {
+		const out = [];
+		for (const x of node) {
+			if (typeof x === 'object' && x && USELESS_TIP.test(plainOf(x))) {
+				// drop the hint together with the line break before it
+				if (out.length && plainOf(out[out.length - 1]) === '\n') out.pop();
+				continue;
+			}
+			out.push(cleanTip(x));
+		}
+		return out;
+	}
+	if (node && typeof node === 'object') {
+		const c = { ...node };
+		if (Array.isArray(c.extra)) c.extra = cleanTip(c.extra);
+		return c;
+	}
+	return node;
+}
+
 let tipTarget = null;
 document.addEventListener('mouseover', (e) => {
 	const t = e.target.closest('[data-tip]');
@@ -415,7 +701,7 @@ document.addEventListener('mouseover', (e) => {
 	tooltip.textContent = '';
 	const inner = document.createElement('div');
 	inner.className = 'ti';
-	renderInto(inner, tip);
+	renderInto(inner, typeof tip === 'object' ? cleanTip(tip) : tip);
 	tooltip.append(inner);
 	tooltip.hidden = false;
 });
@@ -462,13 +748,13 @@ async function catchUp() {
 
 // ---------- boot ----------
 (async () => {
-	const [lang, emoji, status] = await Promise.all([
+	const [lang, , status] = await Promise.all([
 		fetch('/assets/lang.json').then((r) => r.json()).catch(() => ({})),
-		fetch('/api/emoji').then((r) => r.json()).catch(() => ({})),
+		applyEmoji(),
 		fetch('/api/status').then((r) => r.json()).catch(() => null),
 	]);
 	setLang(lang);
-	setEmoji(emoji);
+	await loadMe();
 	state.status = status;
 	renderStatus();
 	renderTabs();

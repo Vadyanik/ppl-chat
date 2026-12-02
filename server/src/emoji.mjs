@@ -5,15 +5,16 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
-const PROJECT = 'pepelandrp';
 const UA = 'pepechat-site (github.com/Vadyanik/ppl-chat)';
 
 export class EmojiStore {
-	constructor(dir, log) {
+	/** @param project Modrinth slug, @param id short name used in file names */
+	constructor(dir, log, project, id) {
 		this.dir = path.join(dir, 'emoji');
-		this.log = log;
+		this.log = (m) => log(`emoji[${id}]: ${m}`);
+		this.project = project;
 		fs.mkdirSync(this.dir, { recursive: true });
-		this.mapFile = path.join(this.dir, 'map.json');
+		this.mapFile = path.join(this.dir, id === 'pepeland' ? 'map.json' : `map-${id}.json`);
 		this.data = { version: null, glyphs: {} };
 		try {
 			this.data = JSON.parse(fs.readFileSync(this.mapFile, 'utf8'));
@@ -31,7 +32,7 @@ export class EmojiStore {
 	}
 
 	async refresh() {
-		const res = await fetch(`https://api.modrinth.com/v2/project/${PROJECT}/version`, { headers: { 'User-Agent': UA } });
+		const res = await fetch(`https://api.modrinth.com/v2/project/${this.project}/version`, { headers: { 'User-Agent': UA } });
 		if (!res.ok) throw new Error('modrinth ' + res.status);
 		const versions = await res.json();
 		const v = versions.find((x) => x.files?.length);
@@ -39,7 +40,7 @@ export class EmojiStore {
 		const file = v.files.find((f) => f.primary) || v.files[0];
 		const id = v.id + ':' + (file.hashes?.sha1 || file.url);
 		if (this.data.source === id) return;
-		this.log(`emoji: downloading resource pack ${v.version_number}`);
+		this.log(`downloading ${v.version_number}`);
 		const zipRes = await fetch(file.url, { headers: { 'User-Agent': UA } });
 		if (!zipRes.ok) throw new Error('download ' + zipRes.status);
 		const buf = Buffer.from(await zipRes.arrayBuffer());
@@ -47,7 +48,7 @@ export class EmojiStore {
 		this.data = { version: v.version_number, source: id, updated: Date.now(), glyphs };
 		fs.writeFileSync(this.mapFile + '.tmp', JSON.stringify(this.data));
 		fs.renameSync(this.mapFile + '.tmp', this.mapFile);
-		this.log(`emoji: ${Object.keys(glyphs).length} glyphs from ${v.version_number}`);
+		this.log(`${Object.keys(glyphs).length} glyphs from ${v.version_number}`);
 	}
 
 	extract(buf) {
@@ -79,7 +80,7 @@ export class EmojiStore {
 				const cols = Math.max(...rows.map((r) => r.length));
 				rows.forEach((row, ry) =>
 					row.forEach((c, rx) => {
-						if (c === '\u0000' || c === ' ') return;
+						if (c === '\u0000' || c === ' ' || glyphs[c]) return; // first provider wins, like in the game
 						glyphs[c] = {
 							img: sha,
 							w: size.w,

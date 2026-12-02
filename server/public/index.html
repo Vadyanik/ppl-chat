@@ -16,6 +16,10 @@
 		<div class="stats" id="stats"></div>
 		<div class="top-buttons">
 			<button class="mc-btn" id="btn-online">Онлайн</button>
+			<a class="mc-btn" href="#stats">Статистика</a>
+			<a class="mc-btn" href="#settings">Настройки</a>
+			<a class="mc-btn" id="btn-account" href="#account">Войти</a>
+			<a class="mc-btn" id="btn-admin" href="/admin" hidden>Админ</a>
 			<a class="mc-btn" id="btn-download" href="#download">Скачать мод</a>
 		</div>
 	</div>
@@ -33,7 +37,8 @@
 
 <footer class="bottom">
 	<div class="search">
-		<input class="mc-input" id="search" type="search" placeholder="Поиск по сообщениям или нику..." autocomplete="off" spellcheck="false">
+		<input class="mc-input" id="search" type="search" placeholder="Поиск: слова, &quot;фраза&quot;, /regex/, from:Ник, world:Фермы, in:global, after:2026-12-01" autocomplete="off" spellcheck="false">
+		<button class="mc-btn" id="btn-search-help" title="Расширенный поиск">Расширенный</button>
 	</div>
 </footer>
 
@@ -54,6 +59,50 @@
 		<div class="screen-body text" id="download-body"></div>
 		<div class="sep foot"></div>
 		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="screen" id="screen-settings" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small">Настройки</h2>
+		<div class="sep"></div>
+		<div class="screen-body text">
+			<div class="dl-big"><button class="mc-btn wide" id="opt-emoji"></button></div>
+			<div class="dl-big"><button class="mc-btn wide" id="opt-hidden" hidden></button></div>
+			<p class="gray center">Эмодзи из ресурспака Pixel Twemoji (9x или 18x). Эмодзи PepeLand показываются всегда и важнее твемодзи.</p>
+		</div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="screen" id="screen-account" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small" id="account-title">Вход через Minecraft</h2>
+		<div class="sep"></div>
+		<div class="screen-body text" id="account-body"></div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons" id="account-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="screen" id="screen-stats" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small">Статистика</h2>
+		<div class="sep"></div>
+		<div class="screen-body text" id="stats-body"></div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>
+	</div>
+</div>
+
+<div class="screen" id="screen-search" hidden>
+	<div class="screen-inner">
+		<h2 class="mc-title small">Расширенный поиск</h2>
+		<div class="sep"></div>
+		<div class="screen-body text" id="search-body"></div>
+		<div class="sep foot"></div>
+		<div class="screen-buttons"><button class="mc-btn wide" data-close>Отмена</button></div>
 	</div>
 </div>
 

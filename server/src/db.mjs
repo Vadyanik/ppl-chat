@@ -25,6 +25,8 @@ export function openDb(dir) {
 		CREATE INDEX IF NOT EXISTS messages_key ON messages(key);
 		CREATE INDEX IF NOT EXISTS messages_vis ON messages(visible, id);
 		CREATE INDEX IF NOT EXISTS messages_world ON messages(visible, ch, world, id);
+		CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender COLLATE NOCASE, id);
+		CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts);
 		CREATE TABLE IF NOT EXISTS message_reporters (
 			message_id INTEGER NOT NULL,
 			uuid TEXT NOT NULL,
@@ -49,10 +51,72 @@ export function openDb(dir) {
 			url TEXT NOT NULL,
 			updated INTEGER NOT NULL
 		);
+		-- when a world's tab list was being watched by at least one mod user
+		CREATE TABLE IF NOT EXISTS coverage (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			world TEXT NOT NULL,
+			start INTEGER NOT NULL,
+			"end" INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS coverage_time ON coverage("end", start);
+		-- when a player was seen in a world's tab list
+		CREATE TABLE IF NOT EXISTS presence (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			name_lc TEXT NOT NULL,
+			world TEXT NOT NULL,
+			start INTEGER NOT NULL,
+			"end" INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS presence_name ON presence(name_lc, "end");
+		-- browsers linked to a Minecraft account (token stored hashed)
+		CREATE TABLE IF NOT EXISTS web_sessions (
+			token_hash TEXT PRIMARY KEY,
+			uuid TEXT NOT NULL,
+			name TEXT NOT NULL,
+			created INTEGER NOT NULL,
+			last_used INTEGER NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS kv (
 			k TEXT PRIMARY KEY,
 			v TEXT NOT NULL
 		);
 	`);
+	// columns added after the first release
+	const addColumn = (table, col, def) => {
+		const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+		if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+	};
+	addColumn('messages', 'expected', 'INTEGER NOT NULL DEFAULT 0'); // other mod users who should have seen it
+	addColumn('messages', 'checked', 'INTEGER NOT NULL DEFAULT 1');
+	addColumn('message_reporters', 'hash', 'TEXT');
+	addColumn('users', 'agree', 'INTEGER NOT NULL DEFAULT 0');
+	addColumn('users', 'mismatch', 'INTEGER NOT NULL DEFAULT 0');
+	addColumn('users', 'unconfirmed', 'INTEGER NOT NULL DEFAULT 0');
+	addColumn('users', 'status', "TEXT NOT NULL DEFAULT 'ok'"); // ok | suspect | blocked | trusted
+	addColumn('users', 'status_manual', 'INTEGER NOT NULL DEFAULT 0');
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS message_variants (
+			message_id INTEGER NOT NULL,
+			hash TEXT NOT NULL,
+			text TEXT NOT NULL,
+			json TEXT,
+			PRIMARY KEY (message_id, hash)
+		) WITHOUT ROWID;
+		CREATE INDEX IF NOT EXISTS messages_check ON messages(checked, ts);
+		CREATE INDEX IF NOT EXISTS reporters_uuid ON message_reporters(uuid, message_id);
+	`);
+
+	// X REGEXP Y calls regexp(Y, X); compiled patterns are cached.
+	const cache = new Map();
+	db.function('regexp', { deterministic: true }, (re, text) => {
+		let r = cache.get(re);
+		if (!r) {
+			r = new RegExp(re, 'iu');
+			if (cache.size > 200) cache.clear();
+			cache.set(re, r);
+		}
+		return r.test(text ?? '') ? 1 : 0;
+	});
 	return db;
 }
