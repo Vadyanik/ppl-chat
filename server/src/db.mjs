@@ -97,6 +97,7 @@ export function openDb(dir) {
 	addColumn('users', 'status_manual', 'INTEGER NOT NULL DEFAULT 0');
 	// PepeChat ID: the order in which players got the mod (1 = first). Never changes once given.
 	addColumn('users', 'num', 'INTEGER');
+	addColumn('users', 'silent_updates', 'INTEGER NOT NULL DEFAULT 0'); // also tell about [silent] releases
 	addColumn('users', 'joins', 'INTEGER NOT NULL DEFAULT 0'); // server joins with the mod (1.0.4+)
 	const missing = db.prepare('SELECT rowid AS r FROM users WHERE num IS NULL ORDER BY first_seen, rowid').all();
 	if (missing.length) {

@@ -66,7 +66,8 @@ const q = {
 	upsertUser: db.prepare(`INSERT INTO users (uuid, name, first_seen, last_seen, version, num) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(num), 0) + 1 FROM users))
 		ON CONFLICT(uuid) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen, version = excluded.version`),
 	touchUser: db.prepare('UPDATE users SET last_seen = ?, msgs = msgs + ? WHERE uuid = ?'),
-	userByUuid: db.prepare('SELECT version, last_seen, num FROM users WHERE uuid = ?'),
+	userByUuid: db.prepare('SELECT version, last_seen, num, silent_updates FROM users WHERE uuid = ?'),
+	setSilentUpdates: db.prepare('UPDATE users SET silent_updates = ? WHERE uuid = ?'),
 	countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
 	allUsers: db.prepare('SELECT uuid, name, num, first_seen, last_seen, version, msgs, agree, mismatch, unconfirmed, status, status_manual FROM users ORDER BY last_seen DESC'),
 	upsertWorld: db.prepare(`INSERT INTO worlds (name, first_seen, last_seen) VALUES (?, ?, ?)
@@ -844,8 +845,10 @@ function hourly() {
 // ---------- GitHub release ----------
 // A release whose notes contain "[silent]" is a silent update: the site offers it for download,
 // but mods are only told about the newest release that is not silent.
-function notifyVersion() {
-	return release.notify === undefined ? release.version : release.notify;
+/** The version a player's mod should nag about: silent releases only for players who opted in. */
+function notifyVersion(uuid) {
+	if (release.notify === undefined || (uuid && q.userByUuid.get(uuid)?.silent_updates)) return release.version;
+	return release.notify;
 }
 const SILENT = /\[silent\]/i;
 async function refreshRelease() {
@@ -961,7 +964,7 @@ const server = http.createServer(async (req, res) => {
 					const joins = q.countJoin.get(uuid)?.joins || 0;
 					if (joins % LOGIN_HINT_EVERY === 0 && !q.webLinked.get(uuid)) loginHint = joins;
 				}
-				return send(res, 200, { token, latest: notifyVersion(), standing: userStatus(uuid), loginHint });
+				return send(res, 200, { token, latest: notifyVersion(uuid), standing: userStatus(uuid), loginHint });
 			}
 			if (p === '/api/web/login') {
 				if (limited(ip, 'weblogin', 20, 600_000)) return send(res, 429, { error: 'slow down' });
@@ -992,6 +995,13 @@ const server = http.createServer(async (req, res) => {
 						`pc_pending=; Path=/; Max-Age=0${SECURE}`,
 					],
 				});
+			}
+			if (p === '/api/me/prefs') {
+				const w = webSession(req);
+				if (!w) return send(res, 401, { error: 'login' });
+				const body = await readJson(req, 1000);
+				if (typeof body.silentUpdates === 'boolean') q.setSilentUpdates.run(body.silentUpdates ? 1 : 0, w.uuid);
+				return send(res, 200, { silentUpdates: !!q.userByUuid.get(w.uuid)?.silent_updates });
 			}
 			if (p === '/api/web/logout') {
 				const t = cookies(req).pc_session;
@@ -1027,11 +1037,11 @@ const server = http.createServer(async (req, res) => {
 			if (p === '/api/ingest') {
 				const body = await readJson(req);
 				const n = ingest(s, body);
-				return send(res, 200, { ok: n, latest: notifyVersion(), standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: n, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/presence') {
 				const body = await readJson(req);
-				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: notifyVersion(), standing: 'blocked' });
+				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: 'blocked' });
 				// the world is read from the tab-list header here, not trusted from the client
 				const w = worldFromHeader(str(body.header, 4000) || '') || worldFromHeader(str(body.footer, 4000) || '') || cleanWorld(body.world);
 				if (w) {
@@ -1052,7 +1062,7 @@ const server = http.createServer(async (req, res) => {
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
 				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
-				return send(res, 200, { ok: 1, latest: notifyVersion(), standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid), standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
@@ -1090,7 +1100,7 @@ const server = http.createServer(async (req, res) => {
 			const u = q.userByUuid.get(w.uuid);
 			const published = Date.parse(release.published || '') || 0;
 			const upToDate = !!(u && release.version && u.version === release.version && u.last_seen >= published);
-			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, upToDate });
+			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, silentUpdates: !!u?.silent_updates, hasMod: !!u, upToDate });
 		}
 		if (p === '/api/me/stats') {
 			const w = webSession(req);

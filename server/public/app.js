@@ -511,6 +511,9 @@ function renderSettings() {
 	$('opt-emoji').textContent = 'Эмодзи: ' + cur[1];
 	$('opt-time').textContent = 'Время сообщений: ' + (prefs.time ? 'Показывать' : 'Скрыть');
 	$('opt-stack').textContent = 'Объединять повторы (xN): ' + (prefs.stack ? 'Да' : 'Нет');
+	$('opt-silent').textContent = account.name
+		? 'Напоминать о тихих версиях: ' + (account.silentUpdates ? 'Да' : 'Нет')
+		: 'Войди, чтобы настроить уведомления мода';
 	$('opt-names').textContent = 'Названия миров: ' + (prefs.longNames ? 'Полные' : 'Короткие (МП1, МР1...)');
 	$('opt-joins').textContent = 'Входы и выходы игроков: ' + (prefs.joins ? 'Показывать' : 'Скрыть');
 	$('opt-online').textContent = 'Онлайн: ' + (prefs.onlineMerged ? 'Общий список' : 'По мирам');
@@ -519,6 +522,14 @@ function renderSettings() {
 }
 $('opt-time').onclick = () => {
 	setPref('time', !prefs.time);
+	renderSettings();
+};
+$('opt-silent').onclick = async () => {
+	if (!account.name) return (location.hash = '#account');
+	try {
+		const r = await fetch('/api/me/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ silentUpdates: !account.silentUpdates }) });
+		if (r.ok) account.silentUpdates = !!(await r.json()).silentUpdates;
+	} catch {}
 	renderSettings();
 };
 $('opt-names').onclick = () => {
@@ -562,13 +573,14 @@ $('opt-emoji').onclick = async () => {
 };
 
 // ---------- account ----------
-const account = { name: null, num: null, pending: null, poll: null, admin: false, upToDate: false };
+const account = { name: null, num: null, silentUpdates: false, pending: null, poll: null, admin: false, upToDate: false };
 
 async function loadMe() {
 	try {
 		const me = await fetch('/api/me').then((r) => r.json());
 		account.name = me.name;
 		account.num = me.num || null;
+		account.silentUpdates = !!me.silentUpdates;
 		account.admin = !!me.admin;
 		account.upToDate = !!me.upToDate;
 		account.pending = me.pending || null;
