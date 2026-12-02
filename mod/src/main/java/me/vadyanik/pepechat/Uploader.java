@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Sends captured chat and the tab list to the site. Everything network-related runs off the game thread. */
 public final class Uploader {
-	private static final long FLUSH_MS = 1000;
+	private static final long FLUSH_MS = 250;
 	private static final long PRESENCE_MS = 15_000;
 	private static final long PLAYERS_FULL_MS = 120_000;
 	private static final int MAX_QUEUE = 3000;

@@ -11,13 +11,13 @@ const GLOBAL_WORLD = /^\s*\[Мир: ([^\]]{1,40})\]\s*\[G\]/;
 const GLOBAL = /^\s*\[G\]/;
 const DM = /^.{0,16}?\[[^\][]{0,48}(?:→|->|⇨|⟶|»)[^\][]{0,48}\]/;
 const JOIN_LEAVE = /^\W{0,3}\[[+-]\]\W{0,3}[A-Za-z0-9_]{1,20}$/;
+// Lobby gadget-chest spam: never stored or shown anywhere.
+const GADGETS = /^\W{0,3}\[Меню Гаджетов\]|Сундук с Приколами/;
 const PERSONAL = /^(?:\W{0,4})(?:Вы |Вам |Вас |Ваш|Твой |Тебе |У вас |\[Друзья\]|PepeLand • Друзья|● |○ |Страница \d+\/\d+)|• Был в сети|\[Удалить\]/;
 
 // Server-wide announcements that are safe to show even if only one player reported them.
 const PUBLIC_SYSTEM = [
 	/^\[PPL\d*\]/,
-	/^\[Меню Гаджетов\]/,
-	/нашёл .*Сундук/,
 	/^\[Maintenance\]/,
 	/ has been kicked from the game$/,
 ];
@@ -59,7 +59,7 @@ export function classify(text, json, reporterWorld) {
 	if (flpm) {
 		return { ch: 'local', world: reporterWorld || null, sender, senderUuid, key: 'm:' + flpm[1], publicNow: true };
 	}
-	if (PERSONAL.test(t)) return null;
+	if (PERSONAL.test(t) || GADGETS.test(t)) return null;
 	const publicNow = PUBLIC_SYSTEM.some((r) => r.test(t)) || (json != null && PUBLIC_TRANSLATE.test(json));
 	return { ch: 'system', world: reporterWorld || null, sender: null, senderUuid: null, key: 's:' + (reporterWorld || '') + ':' + t, publicNow };
 }
