@@ -1,11 +1,8 @@
 package me.vadyanik.pepechat;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.ComponentSerialization;
 
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -35,33 +32,9 @@ public final class Capture {
 			if (text.isBlank() || isPrivate(text, kind)) {
 				return;
 			}
-			String json = null;
-			try {
-				JsonElement el = ComponentSerialization.CODEC
-						.encodeStart(listener.registryAccess().createSerializationContext(JsonOps.INSTANCE), content)
-						.result().orElse(null);
-				if (el != null) {
-					json = el.toString();
-				}
-			} catch (Throwable ignored) {
-			}
-			if (json != null && json.contains("commands.message.display")) {
-				return; // vanilla /msg
-			}
-			JsonObject m = new JsonObject();
-			m.addProperty("t", System.currentTimeMillis());
-			m.addProperty("text", text);
-			if (json != null) {
-				m.addProperty("json", json);
-			}
-			m.addProperty("kind", kind);
-			if (world != null) {
-				m.addProperty("world", world);
-			}
-			if (sender != null) {
-				m.addProperty("sender", sender.toString());
-			}
-			PepeChat.uploader().enqueue(m);
+			// only references here: the JSON is built on the uploader thread
+			PepeChat.uploader().enqueue(new Uploader.Pending(System.currentTimeMillis(), text, content, kind, world, sender,
+					listener.registryAccess().createSerializationContext(JsonOps.INSTANCE)));
 		} catch (Throwable t) {
 			PepeChat.LOG.debug("capture failed", t);
 		}

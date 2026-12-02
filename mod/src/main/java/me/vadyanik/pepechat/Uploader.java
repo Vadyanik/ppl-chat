@@ -46,7 +46,29 @@ public final class Uploader {
 		t.setDaemon(true);
 		return t;
 	});
-	private final ConcurrentLinkedQueue<JsonObject> queue = new ConcurrentLinkedQueue<>();
+	/** A chat line captured on the game thread; serialized on the uploader thread. */
+	record Pending(long t, String text, Component content, String kind, String world, java.util.UUID sender,
+			net.minecraft.resources.RegistryOps<JsonElement> ops) {
+		JsonObject toJson() {
+			JsonObject m = new JsonObject();
+			m.addProperty("t", t);
+			m.addProperty("text", text);
+			try {
+				ComponentSerialization.CODEC.encodeStart(ops, content).result().ifPresent(el -> m.addProperty("json", el.toString()));
+			} catch (Throwable ignored) {
+			}
+			m.addProperty("kind", kind);
+			if (world != null) {
+				m.addProperty("world", world);
+			}
+			if (sender != null) {
+				m.addProperty("sender", sender.toString());
+			}
+			return m;
+		}
+	}
+
+	private final ConcurrentLinkedQueue<Pending> queue = new ConcurrentLinkedQueue<>();
 	private final AtomicInteger generation = new AtomicInteger();
 
 	private volatile String token;
@@ -88,7 +110,7 @@ public final class Uploader {
 		}
 	}
 
-	public void enqueue(JsonObject message) {
+	public void enqueue(Pending message) {
 		if (queue.size() < MAX_QUEUE) {
 			queue.add(message);
 		}
@@ -175,8 +197,8 @@ public final class Uploader {
 	}
 
 	private void flush() {
-		List<JsonObject> batch = new ArrayList<>();
-		JsonObject m;
+		List<Pending> batch = new ArrayList<>();
+		Pending m;
 		while (batch.size() < 200 && (m = queue.poll()) != null) {
 			batch.add(m);
 		}
@@ -191,7 +213,13 @@ public final class Uploader {
 				JsonObject body = new JsonObject();
 				body.addProperty("now", System.currentTimeMillis());
 				JsonArray arr = new JsonArray();
-				batch.forEach(arr::add);
+				for (Pending pm : batch) {
+					JsonObject o = pm.toJson();
+					// vanilla /msg is private
+					if (!(o.has("json") && o.get("json").getAsString().contains("commands.message.display"))) {
+						arr.add(o);
+					}
+				}
 				body.add("msgs", arr);
 				JsonObject res = post("/api/ingest", body, t, gen);
 				if (res == null && gen == generation.get()) {
@@ -210,43 +238,69 @@ public final class Uploader {
 		});
 	}
 
-	private void presence(ClientPacketListener conn, long now) {
-		JsonObject body = new JsonObject();
-		String world = Capture.world();
-		if (world != null) {
-			body.addProperty("world", world);
-		}
-		body.addProperty("header", Capture.tabHeader());
-		body.addProperty("footer", Capture.tabFooter());
-		body.addProperty("version", PepeChat.VERSION);
+	/** Tab entry captured on the game thread; turned into JSON on the uploader thread. */
+	private record TabEntry(String name, java.util.UUID uuid, int order, Component display, com.mojang.authlib.properties.PropertyMap props) {
+	}
 
-		JsonArray players = new JsonArray();
-		var ops = conn.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+	// uploader-thread caches: skins never change for a uuid, display names rarely do
+	private final java.util.Map<java.util.UUID, String> skinCache = new java.util.HashMap<>();
+	private java.util.IdentityHashMap<Component, String> displayCache = new java.util.IdentityHashMap<>();
+
+	/** Game thread: only copies references, all real work happens on the uploader thread. */
+	private void presence(ClientPacketListener conn, long now) {
+		List<TabEntry> entries = new ArrayList<>();
 		for (PlayerInfo info : conn.getListedOnlinePlayers()) {
-			JsonObject p = new JsonObject();
-			p.addProperty("name", info.getProfile().name());
-			p.addProperty("uuid", info.getProfile().id().toString());
-			p.addProperty("order", info.getTabListOrder());
-			Component display = info.getTabListDisplayName();
-			if (display != null) {
-				ComponentSerialization.CODEC.encodeStart(ops, display).result()
-						.ifPresent(el -> p.addProperty("display", el.toString()));
-			}
-			String skin = skinUrl(info);
-			if (skin != null) {
-				p.addProperty("skin", skin);
-			}
-			players.add(p);
+			entries.add(new TabEntry(info.getProfile().name(), info.getProfile().id(), info.getTabListOrder(),
+					info.getTabListDisplayName(), info.getProfile().properties()));
 		}
-		int hash = players.toString().hashCode();
-		if (hash != lastPlayersHash || now - lastPlayersSent >= PLAYERS_FULL_MS) {
-			lastPlayersHash = hash;
-			lastPlayersSent = now;
-			body.add("players", players);
-		}
+		var ops = conn.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+		String world = Capture.world();
+		String header = Capture.tabHeader();
+		String footer = Capture.tabFooter();
 		int gen = generation.get();
 		String t = token;
 		exec.execute(() -> {
+			JsonObject body = new JsonObject();
+			if (world != null) {
+				body.addProperty("world", world);
+			}
+			body.addProperty("header", header);
+			body.addProperty("footer", footer);
+			body.addProperty("version", PepeChat.VERSION);
+			JsonArray players = new JsonArray();
+			var nextCache = new java.util.IdentityHashMap<Component, String>();
+			for (TabEntry e : entries) {
+				JsonObject p = new JsonObject();
+				p.addProperty("name", e.name());
+				p.addProperty("uuid", e.uuid().toString());
+				p.addProperty("order", e.order());
+				if (e.display() != null) {
+					String json = displayCache.get(e.display());
+					if (json == null) {
+						json = ComponentSerialization.CODEC.encodeStart(ops, e.display()).result().map(JsonElement::toString).orElse(null);
+					}
+					if (json != null) {
+						nextCache.put(e.display(), json);
+						p.addProperty("display", json);
+					}
+				}
+				String skin = skinCache.computeIfAbsent(e.uuid(), u -> skinUrl(e.props()));
+				if (skin != null && !skin.isEmpty()) {
+					p.addProperty("skin", skin);
+				}
+				players.add(p);
+			}
+			displayCache = nextCache;
+			long at = System.currentTimeMillis();
+			int hash = players.toString().hashCode();
+			if (hash != lastPlayersHash || at - lastPlayersSent >= PLAYERS_FULL_MS) {
+				lastPlayersHash = hash;
+				lastPlayersSent = at;
+				body.add("players", players);
+			}
+			if (skinCache.size() > 5000) {
+				skinCache.clear();
+			}
 			JsonObject res = post("/api/presence", body, t, gen);
 			if (res != null) {
 				readLatest(res);
@@ -277,9 +331,9 @@ public final class Uploader {
 		});
 	}
 
-	private static String skinUrl(PlayerInfo info) {
+	private static String skinUrl(com.mojang.authlib.properties.PropertyMap props) {
 		try {
-			for (Property prop : info.getProfile().properties().get("textures")) {
+			for (Property prop : props.get("textures")) {
 				String json = new String(Base64.getDecoder().decode(prop.value()), StandardCharsets.UTF_8);
 				JsonObject tex = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("textures");
 				if (tex != null && tex.has("SKIN")) {
@@ -288,7 +342,7 @@ public final class Uploader {
 			}
 		} catch (Throwable ignored) {
 		}
-		return null;
+		return ""; // cached as "no skin"
 	}
 
 	/** Worker thread. Returns the parsed response, or null on any failure. */
