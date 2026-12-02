@@ -97,6 +97,8 @@ public final class Uploader {
 	/** New connection to the server (not a switch between its worlds). */
 	public void start() {
 		noticeShown = false;
+		pendingNotice = null; // may be left from code that ran before an in-place update
+		pendingChangelog = null;
 		standingShown = "ok";
 		joinCounted = false;
 		loginHint = 0;
@@ -164,9 +166,14 @@ public final class Uploader {
 			LoginHint.show(mc, loginHint);
 			loginHint = 0;
 		}
-		if (pendingNotice != null && !noticeShown && mc.player != null) {
+		String notice = pendingNotice;
+		if (notice != null && !noticeShown && mc.player != null) {
 			noticeShown = true;
-			Nag.show(mc, pendingNotice, pendingChangelog);
+			if (compareVersions(notice, PepeChat.VERSION) <= 0) {
+				pendingNotice = null;
+				return;
+			}
+			Nag.show(mc, notice, pendingChangelog);
 		}
 	}
 
@@ -233,9 +240,7 @@ public final class Uploader {
 		JsonElement latest = res.get("latest");
 		if (latest != null && latest.isJsonPrimitive()) {
 			String v = latest.getAsString();
-			if (compareVersions(v, PepeChat.VERSION) > 0) {
-				pendingNotice = v;
-			}
+			pendingNotice = compareVersions(v, PepeChat.VERSION) > 0 ? v : null;
 		}
 	}
 
