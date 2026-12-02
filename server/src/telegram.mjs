@@ -78,6 +78,7 @@ export function startTelegram({ token, site, log, kv, getStatus, getStats, getTo
 
 	function onMessage(m) {
 		if (!channel) return;
+		if (m.ch === 'join') return; // join/leave lines stay on the site only
 		if (m.ch === 'track') {
 			// close the running batch first so the marker lands in order
 			specials.push({ lines: queue, post: trackPost(m) });

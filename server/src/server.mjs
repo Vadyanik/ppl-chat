@@ -7,6 +7,7 @@ import { openDb } from './db.mjs';
 import { classify, skinsFromJson, slimJson } from './parse.mjs';
 import { EmojiStore } from './emoji.mjs';
 import { startTelegram } from './telegram.mjs';
+import { playerStats } from './profile.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.resolve(HERE, '../public');
@@ -15,6 +16,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DATA = process.env.DATA_DIR || path.resolve(HERE, '../data');
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 // Minecraft accounts with full access on the site (ban_word).
+const LOGIN_HINT_EVERY = 100;
+// how world tabs are listed (after the global chat); worlds not named here go last
+const WORLD_ORDER = ['Лобби', 'Ресурсы #1', 'Постройки #1', 'Постройки #2', 'Фермы', 'Торговля', 'Ресурсы #2'];
 const ADMIN_UUIDS = new Set((process.env.ADMIN_UUIDS || '3d3817c8-a963-426a-88ea-7aa0313963eb').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 const REPO = process.env.GITHUB_REPO || 'Vadyanik/ppl-chat';
 const DEV_AUTH = process.env.DEV_AUTH === '1'; // skips Mojang check, local testing only
@@ -59,15 +63,15 @@ const q = {
 	replaceJson: db.prepare('UPDATE messages SET json = ?, text = ?, world = ? WHERE id = ?'),
 	getMsg: db.prepare(`SELECT m.id, m.ts, m.ch, m.world, m.sender, m.text, m.json, s.url AS skin
 		FROM messages m LEFT JOIN skins s ON s.name_lc = lower(m.sender) WHERE m.id = ?`),
-	upsertUser: db.prepare(`INSERT INTO users (uuid, name, first_seen, last_seen, version) VALUES (?, ?, ?, ?, ?)
+	upsertUser: db.prepare(`INSERT INTO users (uuid, name, first_seen, last_seen, version, num) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(num), 0) + 1 FROM users))
 		ON CONFLICT(uuid) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen, version = excluded.version`),
 	touchUser: db.prepare('UPDATE users SET last_seen = ?, msgs = msgs + ? WHERE uuid = ?'),
-	userByUuid: db.prepare('SELECT version, last_seen FROM users WHERE uuid = ?'),
+	userByUuid: db.prepare('SELECT version, last_seen, num FROM users WHERE uuid = ?'),
 	countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
-	allUsers: db.prepare('SELECT uuid, name, first_seen, last_seen, version, msgs, agree, mismatch, unconfirmed, status, status_manual FROM users ORDER BY last_seen DESC'),
+	allUsers: db.prepare('SELECT uuid, name, num, first_seen, last_seen, version, msgs, agree, mismatch, unconfirmed, status, status_manual FROM users ORDER BY last_seen DESC'),
 	upsertWorld: db.prepare(`INSERT INTO worlds (name, first_seen, last_seen) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen`),
-	allWorlds: db.prepare('SELECT name, first_seen, last_seen FROM worlds ORDER BY first_seen'),
+	allWorlds: db.prepare(`SELECT name, first_seen, last_seen FROM worlds ORDER BY CASE name ${WORLD_ORDER.map((w, i) => `WHEN '${w}' THEN ${i}`).join(' ')} ELSE ${WORLD_ORDER.length} END, first_seen`),
 	upsertSkin: db.prepare(`INSERT INTO skins (name_lc, name, url, updated) VALUES (?, ?, ?, ?)
 		ON CONFLICT(name_lc) DO UPDATE SET name = excluded.name, url = excluded.url, updated = excluded.updated`),
 	covInsert: db.prepare('INSERT INTO coverage (world, start, "end") VALUES (?, ?, ?)'),
@@ -81,6 +85,8 @@ const q = {
 	webInsert: db.prepare('INSERT INTO web_sessions (token_hash, uuid, name, created, last_used) VALUES (?, ?, ?, ?, ?)'),
 	webTouch: db.prepare('UPDATE web_sessions SET last_used = ? WHERE token_hash = ?'),
 	webDelete: db.prepare('DELETE FROM web_sessions WHERE token_hash = ?'),
+	webLinked: db.prepare('SELECT 1 FROM web_sessions WHERE uuid = ? LIMIT 1'),
+	countJoin: db.prepare('UPDATE users SET joins = joins + 1 WHERE uuid = ? RETURNING joins'),
 	kvGet: db.prepare('SELECT v FROM kv WHERE k = ?'),
 	kvSet: db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
 };
@@ -601,6 +607,7 @@ function queryMessages(params, admin) {
 	const where = [];
 	const args = [];
 	if (!(admin && params.get('hidden') === '1')) where.push('m.visible = 1');
+	if (params.get('joins') !== '1') where.push("m.ch != 'join'");
 	const before = parseInt(params.get('before') || '', 10);
 	if (before > 0) {
 		where.push('m.id < ?');
@@ -614,7 +621,7 @@ function queryMessages(params, admin) {
 	const f = (params.get('f') || '').split(',').filter(Boolean);
 	if (f.length) {
 		const parts = [];
-		if (f.includes('g')) parts.push("(m.ch = 'global' OR (m.ch = 'track' AND m.world IS NULL))");
+		if (f.includes('g')) parts.push("(m.ch IN ('global', 'join') OR (m.ch = 'track' AND m.world IS NULL))");
 		const ws = f.filter((x) => x.startsWith('w:')).map((x) => x.slice(2));
 		if (ws.length) {
 			parts.push(`(m.ch != 'global' AND m.world IN (${ws.map(() => '?').join(',')}))`);
@@ -835,16 +842,28 @@ function hourly() {
 }
 
 // ---------- GitHub release ----------
+// A release whose notes contain "[silent]" is a silent update: the site offers it for download,
+// but mods are only told about the newest release that is not silent.
+function notifyVersion() {
+	return release.notify === undefined ? release.version : release.notify;
+}
+const SILENT = /\[silent\]/i;
 async function refreshRelease() {
-	const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+	const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
 		headers: { 'User-Agent': 'pepechat-site', Accept: 'application/vnd.github+json' },
 	});
 	if (res.status === 404) return;
 	if (!res.ok) throw new Error('github ' + res.status);
-	const r = await res.json();
+	const list = (await res.json()).filter((r) => !r.draft && !r.prerelease);
+	const r = list[0];
+	if (!r) return;
+	const ver = (x) => String(x.tag_name || '').replace(/^v/, '');
+	const loud = list.find((x) => !SILENT.test(x.body || ''));
 	const jar = (r.assets || []).find((a) => a.name.endsWith('.jar') && !a.name.includes('sources'));
 	release = {
-		version: String(r.tag_name || '').replace(/^v/, ''),
+		version: ver(r),
+		notify: loud ? ver(loud) : null, // the version mods nag about
+		silent: SILENT.test(r.body || ''),
 		url: jar ? jar.browser_download_url : null,
 		page: r.html_url,
 		name: jar ? jar.name : null,
@@ -936,7 +955,13 @@ const server = http.createServer(async (req, res) => {
 				const token = crypto.randomBytes(24).toString('hex');
 				sessions.set(token, { uuid, name: prof.name, version, world: null, lastSeen: now, players: [], playersAt: 0 });
 				log(`auth: ${prof.name} (${version})`);
-				return send(res, 200, { token, latest: release.version, standing: userStatus(uuid) });
+				// every 100th join, players who never logged in on the site get a hint from the mod
+				let loginHint;
+				if (body.join === true) {
+					const joins = q.countJoin.get(uuid)?.joins || 0;
+					if (joins % LOGIN_HINT_EVERY === 0 && !q.webLinked.get(uuid)) loginHint = joins;
+				}
+				return send(res, 200, { token, latest: notifyVersion(), standing: userStatus(uuid), loginHint });
 			}
 			if (p === '/api/web/login') {
 				if (limited(ip, 'weblogin', 20, 600_000)) return send(res, 429, { error: 'slow down' });
@@ -1002,11 +1027,11 @@ const server = http.createServer(async (req, res) => {
 			if (p === '/api/ingest') {
 				const body = await readJson(req);
 				const n = ingest(s, body);
-				return send(res, 200, { ok: n, latest: release.version, standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: n, latest: notifyVersion(), standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/presence') {
 				const body = await readJson(req);
-				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: release.version, standing: 'blocked' });
+				if (userStatus(s.uuid) === 'blocked') return send(res, 200, { ok: 1, latest: notifyVersion(), standing: 'blocked' });
 				// the world is read from the tab-list header here, not trusted from the client
 				const w = worldFromHeader(str(body.header, 4000) || '') || worldFromHeader(str(body.footer, 4000) || '') || cleanWorld(body.world);
 				if (w) {
@@ -1027,7 +1052,7 @@ const server = http.createServer(async (req, res) => {
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
 				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
-				return send(res, 200, { ok: 1, latest: release.version, standing: userStatus(s.uuid) });
+				return send(res, 200, { ok: 1, latest: notifyVersion(), standing: userStatus(s.uuid) });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
@@ -1065,7 +1090,13 @@ const server = http.createServer(async (req, res) => {
 			const u = q.userByUuid.get(w.uuid);
 			const published = Date.parse(release.published || '') || 0;
 			const upToDate = !!(u && release.version && u.version === release.version && u.last_seen >= published);
-			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, upToDate });
+			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, upToDate });
+		}
+		if (p === '/api/me/stats') {
+			const w = webSession(req);
+			if (!w) return send(res, 401, { error: 'login' });
+			const tz = Math.max(-840, Math.min(840, Math.round(+url.searchParams.get('tz') || 0)));
+			return send(res, 200, playerStats(db, { uuid: w.uuid, name: w.name, tz }));
 		}
 		if (p === '/api/me/history') {
 			const w = webSession(req);

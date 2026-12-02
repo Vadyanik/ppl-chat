@@ -3,7 +3,7 @@ import { head } from './render.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const WORLD_COLORS = ['#55FF55', '#55FFFF', '#FFAA00', '#FF55FF', '#5555FF', '#FFFF55', '#FF5555', '#00AAAA', '#AA00AA', '#00AA00', '#AAAAAA', '#0000AA'];
-function worldColor(worlds, name) {
+export function worldColor(worlds, name) {
 	const i = worlds.findIndex((w) => w.name === name);
 	return WORLD_COLORS[(i < 0 ? worlds.length : i) % WORLD_COLORS.length];
 }

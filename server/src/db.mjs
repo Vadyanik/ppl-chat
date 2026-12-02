@@ -95,6 +95,20 @@ export function openDb(dir) {
 	addColumn('users', 'unconfirmed', 'INTEGER NOT NULL DEFAULT 0');
 	addColumn('users', 'status', "TEXT NOT NULL DEFAULT 'ok'"); // ok | suspect | blocked | trusted
 	addColumn('users', 'status_manual', 'INTEGER NOT NULL DEFAULT 0');
+	// PepeChat ID: the order in which players got the mod (1 = first). Never changes once given.
+	addColumn('users', 'num', 'INTEGER');
+	addColumn('users', 'joins', 'INTEGER NOT NULL DEFAULT 0'); // server joins with the mod (1.0.4+)
+	const missing = db.prepare('SELECT rowid AS r FROM users WHERE num IS NULL ORDER BY first_seen, rowid').all();
+	if (missing.length) {
+		let next = db.prepare('SELECT COALESCE(MAX(num), 0) AS n FROM users').get().n;
+		const set = db.prepare('UPDATE users SET num = ? WHERE rowid = ?');
+		db.exec('BEGIN');
+		for (const { r } of missing) set.run(++next, r);
+		db.exec('COMMIT');
+	}
+	db.exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS users_num ON users(num);
+	`);
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS message_variants (
 			message_id INTEGER NOT NULL,

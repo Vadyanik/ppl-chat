@@ -1,6 +1,7 @@
 import { renderComponent, renderInto, setLang, setEmoji, head } from './render.js';
 import { renderHistory } from './history.js';
 import { renderStats } from './stats.js';
+import { renderProfile } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
 const chat = $('chat');
@@ -50,8 +51,9 @@ function filterParam() {
 }
 
 function matches(m) {
+	if (m.ch === 'join' && !prefs.joins) return false;
 	if (state.selected.size) {
-		const globalish = m.ch === 'global' || (m.ch === 'track' && !m.world);
+		const globalish = m.ch === 'global' || m.ch === 'join' || (m.ch === 'track' && !m.world);
 		const ok = globalish ? state.selected.has('g') : state.selected.has('w:' + m.world);
 		if (!ok) return false;
 	}
@@ -144,7 +146,7 @@ function trackLine(m) {
 function buildLine(m) {
 	if (m.ch === 'track') return trackLine(m);
 	const line = document.createElement('div');
-	line.className = 'line' + (m.hidden ? ' hidden-msg' : '');
+	line.className = 'line' + (m.hidden ? ' hidden-msg' : '') + (m.ch === 'join' ? ' join-line' : '');
 	line.dataset.id = m.id;
 	line.dataset.day = dayKey(m.ts);
 	line.dataset.k = stackKey(m);
@@ -171,7 +173,7 @@ function buildLine(m) {
 		try { node = json ? JSON.parse(json) : m.text; } catch { node = m.text; }
 		json = JSON.stringify({ text: '', extra: [prefix, node] });
 	}
-	const { el, tips } = renderComponent(json, m.text, { sender: m.sender, skin: m.skin, headFor: m.ch !== 'system' });
+	const { el, tips } = renderComponent(json, m.text, { sender: m.sender, skin: m.skin, headFor: m.ch !== 'system' && m.ch !== 'join' });
 	line.append(el);
 	line._tips = tips;
 	return line;
@@ -271,6 +273,7 @@ async function fetchMessages(extra) {
 	if (f) p.set('f', f);
 	if (state.search) p.set('q', state.search);
 	if (account.admin && showHidden()) p.set('hidden', '1');
+	if (prefs.joins) p.set('joins', '1');
 	const res = await fetch('/api/messages?' + p);
 	const j = await res.json().catch(() => ({}));
 	if (!res.ok) throw new Error(j.error || 'Ошибка ' + res.status);
@@ -451,7 +454,7 @@ function renderDownload() {
 
 // ---------- settings ----------
 // on/off view preferences, stored per browser
-const PREF_DEFAULTS = { time: true, stack: true, onlineMerged: false };
+const PREF_DEFAULTS = { time: true, stack: true, onlineMerged: false, joins: false };
 const prefs = {};
 for (const [k, def] of Object.entries(PREF_DEFAULTS)) {
 	let v = null;
@@ -505,6 +508,7 @@ function renderSettings() {
 	$('opt-emoji').textContent = 'Эмодзи: ' + cur[1];
 	$('opt-time').textContent = 'Время сообщений: ' + (prefs.time ? 'Показывать' : 'Скрыть');
 	$('opt-stack').textContent = 'Объединять повторы (xN): ' + (prefs.stack ? 'Да' : 'Нет');
+	$('opt-joins').textContent = 'Входы и выходы игроков: ' + (prefs.joins ? 'Показывать' : 'Скрыть');
 	$('opt-online').textContent = 'Онлайн: ' + (prefs.onlineMerged ? 'Общий список' : 'По мирам');
 	$('opt-hidden').hidden = !account.admin;
 	$('opt-hidden').textContent = 'Скрытые сообщения: ' + (showHidden() ? 'Показывать' : 'Нет');
@@ -512,6 +516,11 @@ function renderSettings() {
 $('opt-time').onclick = () => {
 	setPref('time', !prefs.time);
 	renderSettings();
+};
+$('opt-joins').onclick = () => {
+	setPref('joins', !prefs.joins);
+	renderSettings();
+	reload();
 };
 $('opt-stack').onclick = () => {
 	setPref('stack', !prefs.stack);
@@ -543,12 +552,13 @@ $('opt-emoji').onclick = async () => {
 };
 
 // ---------- account ----------
-const account = { name: null, pending: null, poll: null, admin: false, upToDate: false };
+const account = { name: null, num: null, pending: null, poll: null, admin: false, upToDate: false };
 
 async function loadMe() {
 	try {
 		const me = await fetch('/api/me').then((r) => r.json());
 		account.name = me.name;
+		account.num = me.num || null;
 		account.admin = !!me.admin;
 		account.upToDate = !!me.upToDate;
 		account.pending = me.pending || null;
@@ -636,14 +646,27 @@ async function renderAccount() {
 		reload();
 	};
 	body.innerHTML = '<p class="center gray">Загрузка...</p>';
-	let h;
-	try {
-		h = await fetch('/api/me/history').then((r) => (r.ok ? r.json() : Promise.reject()));
-	} catch {
-		body.innerHTML = '<p class="center gray">Не удалось загрузить историю</p>';
+	const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : Promise.reject()));
+	const [h, s] = await Promise.all([
+		get('/api/me/history').catch(() => null),
+		get('/api/me/stats?tz=' + -new Date().getTimezoneOffset()).catch(() => null),
+	]);
+	if (!h && !s) {
+		body.innerHTML = '<p class="center gray">Не удалось загрузить статистику</p>';
 		return;
 	}
-	renderHistory(body, h);
+	body.textContent = '';
+	const statsBox = document.createElement('div');
+	const histBox = document.createElement('div');
+	body.append(statsBox, histBox);
+	if (s) {
+		try {
+			renderProfile(statsBox, s, h ? h.worlds : (state.status?.worlds || []));
+		} catch (e) {
+			console.error(e);
+		}
+	}
+	if (h) renderHistory(histBox, h);
 }
 
 // ---------- screens ----------
@@ -810,6 +833,20 @@ function cleanTip(node) {
 
 let tipTarget = null;
 document.addEventListener('mouseover', (e) => {
+	const tt = e.target.closest('[data-tt]');
+	if (tt) {
+		if (tt === tipTarget) return;
+		tipTarget = tt;
+		tooltip.textContent = '';
+		const inner = document.createElement('div');
+		inner.className = 'ti';
+		const sp = document.createElement('span');
+		sp.textContent = tt.dataset.tt;
+		inner.append(sp);
+		tooltip.append(inner);
+		tooltip.hidden = false;
+		return;
+	}
 	const t = e.target.closest('[data-tip]');
 	if (t === tipTarget) return;
 	tipTarget = t;

@@ -77,7 +77,7 @@
 			const tr = document.createElement('tr');
 			const cells = [
 				'',
-				u.name,
+				(u.num ? '#' + u.num + ' ' : '') + u.name,
 				u.online ? (u.world || '?') : '—',
 				u.version || '?',
 				String(u.msgs),

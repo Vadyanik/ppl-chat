@@ -10,7 +10,7 @@ const TELL = /"insertion"\s*:\s*"\/tell ([A-Za-z0-9_]{1,20}) "/;
 const GLOBAL_WORLD = /^\s*\[Мир: ([^\]]{1,40})\]\s*\[G\]/;
 const GLOBAL = /^\s*\[G\]/;
 const DM = /^.{0,16}?\[[^\][]{0,48}(?:→|->|⇨|⟶|»)[^\][]{0,48}\]/;
-const JOIN_LEAVE = /^\W{0,3}\[[+-]\]\W{0,3}[A-Za-z0-9_]{1,20}$/;
+const JOIN_LEAVE = /^\W{0,3}\[[+-]\]\W{0,3}([A-Za-z0-9_]{1,20})$/;
 // Mass kicks on restart/maintenance: one line per player, pure spam.
 const KICKED = / has been kicked from the game$|^\S+ был кикнут/;
 // Lobby gadget-chest spam: never stored or shown anywhere.
@@ -35,7 +35,10 @@ export function normalizeText(text) {
 export function classify(text, json, reporterWorld) {
 	const t = normalizeText(text);
 	if (!t) return null;
-	if (t.startsWith('✉') || DM.test(t) || JOIN_LEAVE.test(t) || KICKED.test(t)) return null;
+	if (t.startsWith('✉') || DM.test(t) || KICKED.test(t)) return null;
+	// "[+] Nick" / "[-] Nick": stored, but the site only shows them to viewers who turn them on
+	const jl = JOIN_LEAVE.exec(t);
+	if (jl) return { ch: 'join', world: null, sender: jl[1], senderUuid: null, key: 'j:' + t, publicNow: true };
 	if (json && /"translate"\s*:\s*"multiplayer\.(?:player\.(?:left|joined)|disconnect)/.test(json)) return null;
 	if (json && json.includes('commands.message.display')) return null;
 
