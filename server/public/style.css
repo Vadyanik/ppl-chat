@@ -326,6 +326,11 @@ a [data-tip] { cursor: pointer; }
 .tablist .entry .head { margin-right: var(--px); vertical-align: 0; }
 .tablist .entry span { text-shadow: var(--px) var(--px) 0 var(--sh); }
 .no-time .line > .time { display: none; }
+.set-group { display: flex; flex-direction: column; align-items: center; gap: calc(3 * var(--px)); margin: 0 auto calc(8 * var(--px)); max-width: calc(300 * var(--px)); }
+.set-group[hidden] { display: none; }
+.set-group h3 { font-weight: normal; font-size: inherit; margin: 0 0 var(--px); align-self: flex-start; color: #ffff55; --sh: #3f3f15; text-shadow: var(--px) var(--px) 0 var(--sh); }
+.set-group .mc-btn.wide { width: 100%; }
+.screen-body.text .set-group p { margin: var(--px) 0 0; }
 .line.join-line { opacity: .6; }
 .untracked { text-align: center; color: #555; --sh: #151515; }
 

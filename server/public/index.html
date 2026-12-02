@@ -67,14 +67,28 @@
 		<h2 class="mc-title small">Настройки</h2>
 		<div class="sep"></div>
 		<div class="screen-body text">
-			<div class="dl-big"><button class="mc-btn wide" id="opt-emoji"></button></div>
-			<div class="dl-big"><button class="mc-btn wide" id="opt-time"></button></div>
-			<div class="dl-big"><button class="mc-btn wide" id="opt-stack"></button></div>
-			<div class="dl-big"><button class="mc-btn wide" id="opt-joins"></button></div>
-			<div class="dl-big"><button class="mc-btn wide" id="opt-online"></button></div>
-			<div class="dl-big"><button class="mc-btn wide" id="opt-hidden" hidden></button></div>
-			<p class="gray center">Эмодзи из ресурспака Pixel Twemoji (9x или 18x). Эмодзи PepeLand показываются всегда и важнее твемодзи.</p>
-			<p class="gray center">Зажми Tab, чтобы посмотреть онлайн, пока держишь клавишу.</p>
+			<div class="set-group">
+				<h3>Сообщения</h3>
+				<button class="mc-btn wide" id="opt-time"></button>
+				<button class="mc-btn wide" id="opt-stack"></button>
+				<button class="mc-btn wide" id="opt-joins"></button>
+			</div>
+			<div class="set-group">
+				<h3>Внешний вид</h3>
+				<button class="mc-btn wide" id="opt-emoji"></button>
+				<button class="mc-btn wide" id="opt-names"></button>
+				<p class="gray center">Эмодзи из ресурспака Pixel Twemoji (9x или 18x). Эмодзи PepeLand показываются всегда и важнее твемодзи.</p>
+			</div>
+			<div class="set-group">
+				<h3>Онлайн</h3>
+				<button class="mc-btn wide" id="opt-online"></button>
+				<p class="gray center">Зажми Tab, чтобы посмотреть онлайн, пока держишь клавишу.</p>
+			</div>
+			<div class="set-group" id="set-admin" hidden>
+				<h3>Админ</h3>
+				<button class="mc-btn wide" id="opt-hidden"></button>
+				<p class="gray center">Неподтверждённые: строки, которые пока прислал только один игрок с модом, и сообщения игроков с низким доверием. Остальные их не видят.</p>
+			</div>
 		</div>
 		<div class="sep foot"></div>
 		<div class="screen-buttons"><button class="mc-btn wide" data-close>Готово</button></div>

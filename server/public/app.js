@@ -2,6 +2,7 @@ import { renderComponent, renderInto, setLang, setEmoji, head } from './render.j
 import { renderHistory } from './history.js';
 import { renderStats } from './stats.js';
 import { renderProfile } from './profile.js';
+import { wname, shortPrefix, setShortNames } from './names.js';
 
 const $ = (id) => document.getElementById(id);
 const chat = $('chat');
@@ -112,7 +113,7 @@ function renderTabs() {
 	};
 	mk('Все чаты', null);
 	mk('Глобальный', 'g', st ? st.modOnline : undefined);
-	for (const w of st ? st.worlds : []) mk(w.name, 'w:' + w.name, w.mods);
+	for (const w of st ? st.worlds : []) mk(wname(w.name), 'w:' + w.name, w.mods);
 }
 
 // ---------- messages ----------
@@ -136,7 +137,7 @@ function trackLine(m) {
 	d.dataset.id = m.id;
 	d.dataset.day = dayKey(m.ts);
 	const when = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(m.ts);
-	const where = m.world ? m.world : 'Глобальный чат';
+	const where = m.world ? wname(m.world) : 'Глобальный чат';
 	d.textContent =
 		'— ' + when + ' · ' + where + ': ' +
 		(m.text === 'start' ? 'появился игрок с модом, чат снова записывается' : 'никого с модом, с этого момента чат не записывается') + ' —';
@@ -160,7 +161,8 @@ function buildLine(m) {
 	if (m.ch !== 'global' && m.world && multiWorld()) {
 		const w = document.createElement('span');
 		w.className = 'wtag';
-		w.textContent = '[' + m.world + '] ';
+		w.textContent = '[' + wname(m.world) + '] ';
+		w.title = m.world;
 		w.title = m.ch === 'local' ? 'Локальный чат мира' : 'Сообщение сервера в этом мире';
 		line.append(w);
 	}
@@ -173,7 +175,7 @@ function buildLine(m) {
 		try { node = json ? JSON.parse(json) : m.text; } catch { node = m.text; }
 		json = JSON.stringify({ text: '', extra: [prefix, node] });
 	}
-	const { el, tips } = renderComponent(json, m.text, { sender: m.sender, skin: m.skin, headFor: m.ch !== 'system' && m.ch !== 'join' });
+	const { el, tips } = renderComponent(shortPrefix(json), shortPrefix(m.text), { sender: m.sender, skin: m.skin, headFor: m.ch !== 'system' && m.ch !== 'join' });
 	line.append(el);
 	line._tips = tips;
 	return line;
@@ -386,7 +388,7 @@ function renderOnline() {
 	if (prefs.onlineMerged) {
 		const tracked = worlds.filter((w) => w.tracked);
 		const players = tracked
-			.flatMap((w) => w.players.map((p) => [p, w.name]))
+			.flatMap((w) => w.players.map((p) => [p, wname(w.name)]))
 			.sort((a, b) => a[0].name.localeCompare(b[0].name, 'en', { sensitivity: 'base' }));
 		const block = document.createElement('div');
 		block.className = 'world-block';
@@ -400,7 +402,7 @@ function renderOnline() {
 			for (const [p, world] of players) list.append(entry(p, world));
 			block.append(list);
 		}
-		const untracked = worlds.filter((w) => !w.tracked).map((w) => w.name);
+		const untracked = worlds.filter((w) => !w.tracked).map((w) => wname(w.name));
 		if (untracked.length || !players.length) {
 			const u = document.createElement('div');
 			u.className = 'untracked';
@@ -417,7 +419,7 @@ function renderOnline() {
 		block.className = 'world-block';
 		const title = document.createElement('div');
 		title.className = 'world-title';
-		title.innerHTML = esc(w.name) + (w.tracked ? ` <span class="n">(${w.players.length})</span>` : '');
+		title.innerHTML = esc(wname(w.name)) + (w.tracked ? ` <span class="n">(${w.players.length})</span>` : '');
 		block.append(title);
 		if (!w.tracked) {
 			const u = document.createElement('div');
@@ -454,7 +456,7 @@ function renderDownload() {
 
 // ---------- settings ----------
 // on/off view preferences, stored per browser
-const PREF_DEFAULTS = { time: true, stack: true, onlineMerged: false, joins: false };
+const PREF_DEFAULTS = { time: true, stack: true, onlineMerged: false, joins: false, longNames: false };
 const prefs = {};
 for (const [k, def] of Object.entries(PREF_DEFAULTS)) {
 	let v = null;
@@ -472,6 +474,7 @@ function setPref(k, v) {
 }
 function applyPrefs() {
 	document.body.classList.toggle('no-time', !prefs.time);
+	setShortNames(!prefs.longNames);
 }
 applyPrefs();
 
@@ -508,14 +511,21 @@ function renderSettings() {
 	$('opt-emoji').textContent = 'Эмодзи: ' + cur[1];
 	$('opt-time').textContent = 'Время сообщений: ' + (prefs.time ? 'Показывать' : 'Скрыть');
 	$('opt-stack').textContent = 'Объединять повторы (xN): ' + (prefs.stack ? 'Да' : 'Нет');
+	$('opt-names').textContent = 'Названия миров: ' + (prefs.longNames ? 'Полные' : 'Короткие (МП1, МР1...)');
 	$('opt-joins').textContent = 'Входы и выходы игроков: ' + (prefs.joins ? 'Показывать' : 'Скрыть');
 	$('opt-online').textContent = 'Онлайн: ' + (prefs.onlineMerged ? 'Общий список' : 'По мирам');
-	$('opt-hidden').hidden = !account.admin;
-	$('opt-hidden').textContent = 'Скрытые сообщения: ' + (showHidden() ? 'Показывать' : 'Нет');
+	$('set-admin').hidden = !account.admin;
+	$('opt-hidden').textContent = 'Неподтверждённые сообщения: ' + (showHidden() ? 'Показывать' : 'Нет');
 }
 $('opt-time').onclick = () => {
 	setPref('time', !prefs.time);
 	renderSettings();
+};
+$('opt-names').onclick = () => {
+	setPref('longNames', !prefs.longNames);
+	renderSettings();
+	renderTabs();
+	reload();
 };
 $('opt-joins').onclick = () => {
 	setPref('joins', !prefs.joins);
@@ -742,7 +752,7 @@ function quote(v) {
 	return /\s/.test(v) ? '"' + v.replace(/"/g, '') + '"' : v;
 }
 function renderSearchHelp() {
-	const worldOpts = [['', 'любой'], ...(state.status?.worlds || []).map((w) => [w.name, w.name])];
+	const worldOpts = [['', 'любой'], ...(state.status?.worlds || []).map((w) => [w.name, wname(w.name)])];
 	const chOpts = [['', 'любой'], ['global', 'глобальный'], ['local', 'локальный'], ['system', 'сервер']];
 	$('search-body').innerHTML = `
 		<div class="form">

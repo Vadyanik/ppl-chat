@@ -1,4 +1,5 @@
 import { head } from './render.js';
+import { wname } from './names.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -43,12 +44,12 @@ export function renderHistory(body, h) {
 	const tot = document.createElement('div');
 	tot.className = 'totals';
 	tot.innerHTML = `<span>Всего</span><span class="v green">${fmtDur(total)}</span>` +
-		[...totals].sort((a, b) => b[1] - a[1]).map(([w, d]) => `<span><i class="sw" style="background:${worldColor(worlds, w)}"></i>${esc(w)}</span><span class="v">${fmtDur(d)}</span>`).join('');
+		[...totals].sort((a, b) => b[1] - a[1]).map(([w, d]) => `<span><i class="sw" style="background:${worldColor(worlds, w)}"></i>${esc(wname(w))}</span><span class="v">${fmtDur(d)}</span>`).join('');
 	wrap.append(tot);
 
 	const legend = document.createElement('div');
 	legend.className = 'legend';
-	legend.innerHTML = worlds.map((w) => `<span><i style="background:${worldColor(worlds, w.name)}"></i>${esc(w.name)}</span>`).join('') +
+	legend.innerHTML = worlds.map((w) => `<span><i style="background:${worldColor(worlds, w.name)}"></i>${esc(wname(w.name))}</span>`).join('') +
 		'<span><i class="st-offline"></i>не в сети</span><span><i class="st-unknown"></i>неизвестно (миры не отслеживались)</span>';
 	const h3 = document.createElement('h3');
 	h3.textContent = 'По дням';
@@ -74,7 +75,7 @@ export function renderHistory(body, h) {
 			if (runState === '#off') b.className = 'st-offline';
 			else if (runState === '#unk' || runState === '#future') b.className = runState === '#future' ? '' : 'st-unknown';
 			else b.style.background = worldColor(worlds, runState);
-			const label = runState === '#off' ? 'не в сети' : runState === '#unk' ? 'неизвестно' : runState === '#future' ? '' : runState;
+			const label = runState === '#off' ? 'не в сети' : runState === '#unk' ? 'неизвестно' : runState === '#future' ? '' : wname(runState);
 			if (label) b.title = `${label}: ${timeShort(runFrom)}–${timeShort(until)}`;
 			bar.append(b);
 		};

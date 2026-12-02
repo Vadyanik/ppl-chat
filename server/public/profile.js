@@ -1,5 +1,6 @@
 import { head } from './render.js';
 import { fmtDur, worldColor } from './history.js';
+import { wname } from './names.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const DAY = 86400_000;
@@ -82,7 +83,7 @@ function tiles(items) {
 
 function quote(label, m) {
 	if (!m) return null;
-	const where = m.ch === 'global' ? 'глобальный чат' : m.world || 'локальный чат';
+	const where = m.ch === 'global' ? 'глобальный чат' : wname(m.world) || 'локальный чат';
 	return el('div', 'pquote', `<span class="gray">${esc(label)} · ${dateTimeFmt.format(m.ts)} · ${esc(where)}</span><q>${esc(m.text)}</q>`);
 }
 
@@ -117,7 +118,7 @@ function badges(s) {
 		if (c.global / c.total > 0.7) add('🌍', 'Голос глобала', `${pct(c.global / c.total)} сообщений — в глобальный чат`);
 	}
 	if (o.worlds.length >= 5) add('🧭', 'Путешественник', `Побывал в ${o.worlds.length} мирах`);
-	else if (o.total > 3600_000 && o.worlds[0] && o.worlds[0][1] / o.total > 0.85) add('🏠', 'Домосед', `${pct(o.worlds[0][1] / o.total)} времени — в мире «${o.worlds[0][0]}»`);
+	else if (o.total > 3600_000 && o.worlds[0] && o.worlds[0][1] / o.total > 0.85) add('🏠', 'Домосед', `${pct(o.worlds[0][1] / o.total)} времени — в мире «${wname(o.worlds[0][0])}»`);
 	if (o.longestSession && o.longestSession.end - o.longestSession.start >= 4 * 3600_000) add('🏃', 'Марафонец', `Самая длинная сессия — ${fmtDur(o.longestSession.end - o.longestSession.start)}`);
 	if (o.rank && o.rank <= 10 && o.total > 3600_000) add('⏳', 'Живёт на сервере', `Топ-10 по времени в игре (№${o.rank} из ${o.players})`);
 	if (c.mentions.total >= 10) add('⭐', 'Популярный', `Тебя упоминали в чате ${c.mentions.total} раз`);
@@ -275,16 +276,16 @@ export function renderProfile(body, s, worldsList) {
 	// ---------- worlds ----------
 	if (o.worlds.length) {
 		section(wrap, 'Где ты проводишь время');
-		wrap.append(rows(o.worlds.map(([w, ms]) => [w, ms, worldColor(worldsList, w), `${fmtDur(ms)} · ${pct(ms / o.total)}`])));
+		wrap.append(rows(o.worlds.map(([w, ms]) => [wname(w), ms, worldColor(worldsList, w), `${fmtDur(ms)} · ${pct(ms / o.total)}`])));
 		const first = Object.entries(o.firstVisit).sort((a, b) => a[1] - b[1]);
-		if (first.length > 1) wrap.append(el('p', 'gray', 'Впервые: ' + first.map(([w, t]) => `${esc(w)} — ${dateFmt.format(t)}`).join(' · ')));
+		if (first.length > 1) wrap.append(el('p', 'gray', 'Впервые: ' + first.map(([w, t]) => `${esc(wname(w))} — ${dateFmt.format(t)}`).join(' · ')));
 	}
 
 	// ---------- chat ----------
 	if (c.total) {
 		section(wrap, 'Твой чат');
 		const where = [['Глобальный', c.global, '#FFAA00', `${c.global} · ${pct(c.global / c.total)}`]];
-		for (const [w, n] of c.worlds) where.push([w, n, worldColor(worldsList, w), `${n} · ${pct(n / c.total)}`]);
+		for (const [w, n] of c.worlds) where.push([wname(w), n, worldColor(worldsList, w), `${n} · ${pct(n / c.total)}`]);
 		wrap.append(rows(where.filter((x) => x[1])));
 		wrap.append(tiles([
 			[Math.round(c.avgLen), 'символов в среднем', `Всего ${num(c.chars)} символов, ${num(c.words)} слов`],
