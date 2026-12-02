@@ -339,8 +339,11 @@ a [data-tip] { cursor: pointer; }
 .tooltip .ti > span > span:first-child { }
 
 @media (max-width: 720px) {
-	.top-buttons { width: 100%; }
-	.top-buttons .mc-btn { flex: 1; min-width: 0; }
+	.top-buttons { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(2 * var(--px)); }
+	.top-buttons .mc-btn { min-width: 0; padding: 0 calc(2 * var(--px)) var(--px); overflow: hidden; }
+	.screen-body { padding: calc(4 * var(--px)); }
+	.screen-buttons .mc-btn.wide { width: 100%; }
+	.tab { padding: 0 calc(4 * var(--px)); }
 	.stats { order: 3; width: 100%; flex: none; }
 	.chat-wrap { padding: calc(2 * var(--px)) 0; }
 	.top, .bottom { padding-left: calc(4 * var(--px)); padding-right: calc(4 * var(--px)); }
@@ -423,3 +426,22 @@ a [data-tip] { cursor: pointer; }
 .tab .mods { color: #55ff55; --sh: #153f15; font-style: normal; text-shadow: var(--px) var(--px) 0 var(--sh); }
 .day.track.off { color: #ff5555; --sh: #3f1515; }
 .day.track.on { color: #55ff55; --sh: #153f15; }
+
+.short { display: none; }
+/* phones: rules that must win over the component styles above */
+@media (max-width: 720px) {
+	.full { display: none; }
+	.short { display: inline; }
+	.cards { grid-template-columns: repeat(2, 1fr); }
+	.card .v { font-size: calc(12 * var(--px)); line-height: calc(14 * var(--px)); }
+	.login-row { flex-wrap: wrap; }
+	.login-row .mc-input { flex-basis: 100%; }
+	.login-row .mc-btn { flex: 1; }
+	.form { grid-template-columns: 1fr; }
+	.day-row { grid-template-columns: calc(44 * var(--px)) 1fr; }
+	.hours { margin-left: calc(48 * var(--px)); }
+	.worlds-table { gap: 0 calc(4 * var(--px)); }
+	.top-controls .mc-btn { flex: 1; min-width: 0; }
+	.top-controls .mc-input { flex-basis: 100%; }
+	.search .mc-btn { min-width: 0; }
+}
