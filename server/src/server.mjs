@@ -873,9 +873,63 @@ function stats() {
 			)
 			.all(),
 		words: topWords(monthAgo),
+		rates: chatRates(),
 	};
 	statsCache = { at: now, data };
 	return data;
+}
+
+// How much each chat writes, fairly: only time when the world was being recorded counts, and
+// "per player" divides by how many players were there (player-hours from the tab list).
+function chatRates() {
+	const merge = (iv) => {
+		iv.sort((a, b) => a[0] - b[0]);
+		const out = [];
+		for (const [s, e] of iv) {
+			const l = out[out.length - 1];
+			if (l && s <= l[1]) l[1] = Math.max(l[1], e);
+			else out.push([s, e]);
+		}
+		return out;
+	};
+	const inside = (iv, t) => {
+		let lo = 0, hi = iv.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			if (t < iv[mid][0]) hi = mid - 1;
+			else if (t > iv[mid][1] + 15_000) lo = mid + 1;
+			else return true;
+		}
+		return false;
+	};
+	const dur = (iv) => iv.reduce((a, [s, e]) => a + (e - s), 0);
+	const cov = db.prepare('SELECT world, start, "end" FROM coverage').all();
+	const byWorld = new Map();
+	for (const c of cov) {
+		if (!byWorld.has(c.world)) byWorld.set(c.world, []);
+		byWorld.get(c.world).push([c.start, c.end]);
+	}
+	const playerMs = new Map(db.prepare('SELECT world, SUM("end" - start) AS ms FROM presence GROUP BY world').all().map((r) => [r.world, r.ms]));
+	const msgs = db.prepare("SELECT ts, ch, world FROM messages WHERE visible = 1 AND ch IN ('global', 'local')").all();
+	const row = (name, watched, n, pms) => ({
+		name,
+		hours: watched / 3600_000,
+		messages: n,
+		perHour: watched ? n / (watched / 3600_000) : 0,
+		perPlayerHour: pms ? n / (pms / 3600_000) : 0,
+		avgOnline: watched ? pms / watched : 0,
+	});
+	const out = [];
+	const all = merge(cov.map((c) => [c.start, c.end]));
+	let allPms = 0;
+	for (const v of playerMs.values()) allPms += v;
+	out.push({ ...row('global', dur(all), msgs.filter((m) => m.ch === 'global' && inside(all, m.ts)).length, allPms), global: true });
+	for (const w of q.allWorlds.all()) {
+		const iv = merge(byWorld.get(w.name) || []);
+		const n = msgs.filter((m) => m.ch === 'local' && m.world === w.name && inside(iv, m.ts)).length;
+		out.push(row(w.name, dur(iv), n, playerMs.get(w.name) || 0));
+	}
+	return out;
 }
 
 const STOP = new Set('и в не на я что а с то ну как это у но по да так он мне же ты из за все там вот бы от к ли уже меня тут кто где его есть было если или до мы еще ещё просто только тоже нет вы они она для чем же лол'.split(' '));
