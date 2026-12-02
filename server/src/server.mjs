@@ -736,7 +736,7 @@ function queryMessages(params, admin) {
 }
 
 // ---------- public export ----------
-const PUBLIC_API = new Set(['/api/messages', '/api/status', '/api/stats', '/api/top', '/api/version', '/api/emoji', '/api/stream', '/api/export']);
+const PUBLIC_API = new Set(['/api/changelog', '/api/messages', '/api/status', '/api/stats', '/api/top', '/api/version', '/api/emoji', '/api/stream', '/api/export']);
 const EXPORT_TYPES = {
 	jsonl: 'application/x-ndjson; charset=utf-8',
 	json: 'application/json; charset=utf-8',
@@ -966,7 +966,7 @@ async function refreshRelease() {
 		name: jar ? jar.name : null,
 		published: r.published_at,
 		// notes of recent releases, newest first, for the in-game changelog
-		notes: list.slice(0, 15).map((x) => ({ version: ver(x), text: String(x.body || '').replace(SILENT, '').trim().slice(0, 1500) })),
+		notes: list.slice(0, 30).map((x) => ({ version: ver(x), text: String(x.body || '').replace(SILENT, '').trim().slice(0, 1500), silent: SILENT.test(x.body || ''), published: x.published_at })),
 	};
 	q.kvSet.run('release', JSON.stringify(release));
 }
@@ -1244,6 +1244,7 @@ const server = http.createServer(async (req, res) => {
 			if (!/^[A-Za-z0-9_]{1,20}$/.test(name)) return send(res, 400, { error: 'bad name' });
 			return send(res, 200, history(name, ...range(url)));
 		}
+		if (p === '/api/changelog') return send(res, 200, { latest: release.version, notes: (release.notes || []).map((n) => ({ version: n.version, text: n.text, silent: !!n.silent, published: n.published || null })) }, { 'Cache-Control': 'public, max-age=300' });
 		if (p === '/api/version') return send(res, 200, { version: release.version, download: '/download', page: release.page });
 		if (p === '/api/emoji') {
 			const store = emojiPacks[url.searchParams.get('pack') || 'pepeland'];

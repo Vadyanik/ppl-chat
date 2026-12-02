@@ -431,6 +431,31 @@ function renderOnline() {
 	}
 }
 
+let changelogCache = null;
+async function loadChangelog() {
+	try {
+		changelogCache ||= await fetch('/api/changelog').then((r) => r.json());
+	} catch {
+		changelogCache = null;
+	}
+	const box = $('changelog');
+	if (!box) return;
+	const notes = changelogCache?.notes || [];
+	if (!notes.length) {
+		box.innerHTML = '<p class="gray">Пока пусто</p>';
+		return;
+	}
+	const fmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+	box.innerHTML = notes.map((n) => {
+		const items = n.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+			.map((l) => `<li>${esc(l.replace(/^[-*•]\s*/, '')).replace(/`([^`]+)`/g, '<span class="cmd">$1</span>')}</li>`).join('');
+		return `<div class="cl-entry">
+			<div class="cl-head"><span class="green">${esc(n.version)}</span>${n.silent ? ' <span class="cl-tag" title="Тихая версия: маленькое необязательное обновление, мод о нём не напоминает">тихая</span>' : ''}${n.published ? ` <span class="gray">· ${fmt.format(new Date(n.published))}</span>` : ''}</div>
+			${items ? `<ul>${items}</ul>` : '<p class="gray">Без описания</p>'}
+		</div>`;
+	}).join('');
+}
+
 function renderDownload() {
 	const st = state.status;
 	const v = st?.release?.version;
@@ -444,9 +469,12 @@ function renderDownload() {
 		}</div>
 		<p>Как установить:</p>
 		<p class="gray">1. Нужен Minecraft 26.3 с Fabric Loader и Fabric API.<br>2. Положи скачанный .jar в папку <span class="green">mods</span>.<br>3. Заходи на PepeLand — всё работает само.</p>
-		<p>Мод ничего не меняет в игре: ни кнопок, ни настроек. Иногда он может написать тебе в чат (видишь только ты), что вышла новая версия.</p>
+		<p>Мод почти ничего не меняет в игре. Он показывает в табе, сколько в мире игроков с модом, и по желанию — чаты других миров (команда <span class="cmd">/pepechat pc</span>). Иногда пишет тебе в чат (видишь только ты), что вышла новая версия.</p>
 		<p class="gray">Личные сообщения и личные уведомления никуда не отправляются. На сайте не видно, у кого установлен мод — только общее число.</p>
-		<p class="center gray"><a href="https://github.com/Vadyanik/ppl-chat" target="_blank" rel="noopener">Исходный код на GitHub</a></p>`;
+		<p class="center gray"><a href="https://github.com/Vadyanik/ppl-chat" target="_blank" rel="noopener">Исходный код на GitHub</a></p>
+		<p class="yellow">Что нового</p>
+		<div class="changelog" id="changelog"><p class="gray">Загрузка...</p></div>`;
+	loadChangelog();
 }
 
 // ---------- settings ----------

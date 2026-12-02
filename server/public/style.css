@@ -392,6 +392,12 @@ a [data-tip] { cursor: pointer; }
 	user-select: all;
 }
 .phrase { text-align: center; color: #ffffff; margin: calc(4 * var(--px)) 0 calc(8 * var(--px)); user-select: all; padding: calc(3 * var(--px)); background: rgba(0, 0, 0, .4); }
+.changelog { max-width: calc(300 * var(--px)); margin: 0 auto; }
+.cl-entry { margin-bottom: calc(6 * var(--px)); }
+.cl-head { margin-bottom: calc(2 * var(--px)); }
+.cl-tag { color: #55ffff; --sh: #153f3f; cursor: help; }
+.changelog ul { margin: 0; padding-left: calc(10 * var(--px)); }
+.changelog li { margin-bottom: calc(2 * var(--px)); }
 .cmd { color: #55ffff; --sh: #153f3f; user-select: all; }
 .me { display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--px)); margin-bottom: calc(8 * var(--px)); }
 .hist { max-width: calc(480 * var(--px)); margin: 0 auto; }
