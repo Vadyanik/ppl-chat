@@ -473,6 +473,7 @@ const CLOSED_TEXT = 'Сайт на рассмотрении у админист�
 let accessMode = ACCESS_MODES.includes(q.kvGet.get('access_mode')?.v) ? q.kvGet.get('access_mode').v : 'closed';
 // While the site is not open the mod only sends: no other worlds' chats, no mod count, no site hints.
 const feedOpen = () => accessMode === 'open';
+const CLOSED_STAFF = 'Если вы представитель администрации и надо включить сайт именно для вас, напишите мне.';
 const SEEN_AGREE = 3; // reports of this mod user that other players' mods confirmed
 const seenCache = new Map(); // uuid -> { ok, at }
 
@@ -1434,7 +1435,7 @@ const server = http.createServer(async (req, res) => {
 		if (accessMode !== 'open' && !isAdmin(req)) {
 			const isApiPage = p === '/api' || p === '/api/' || p === '/api.html';
 			if (isApiPage) return send(res, 503, closedPage(accessMode === 'closed' ? CLOSED_TEXT : 'API временно выключено.'), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-			if (accessMode === 'closed' && (p === '/' || p === '/index.html')) return send(res, 503, closedPage(CLOSED_TEXT), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+			if (accessMode === 'closed' && (p === '/' || p === '/index.html')) return send(res, 503, closedPage(CLOSED_TEXT + '</p><p>' + CLOSED_STAFF), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
 		}
 		let file = p === '/' ? '/index.html' : p === '/admin' ? '/admin.html' : p === '/api' || p === '/api/' ? '/api.html' : p;
 		file = path.normalize(path.join(PUBLIC, file));
