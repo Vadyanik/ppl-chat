@@ -99,6 +99,8 @@ export function openDb(dir) {
 	addColumn('users', 'num', 'INTEGER');
 	addColumn('users', 'silent_updates', 'INTEGER NOT NULL DEFAULT 0'); // also tell about [silent] releases
 	addColumn('users', 'feed_worlds', "TEXT NOT NULL DEFAULT '[]'"); // other worlds' chats shown in game
+	// 1 when the login itself proved the player was on the server (login phrase seen in chat)
+	addColumn('web_sessions', 'proven', 'INTEGER NOT NULL DEFAULT 0');
 	addColumn('users', 'joins', 'INTEGER NOT NULL DEFAULT 0'); // server joins with the mod (1.0.4+)
 	const missing = db.prepare('SELECT rowid AS r FROM users WHERE num IS NULL ORDER BY first_seen, rowid').all();
 	if (missing.length) {

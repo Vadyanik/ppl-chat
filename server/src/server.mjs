@@ -86,8 +86,10 @@ const q = {
 	presExtend: db.prepare('UPDATE presence SET "end" = ?, name = ? WHERE id = ?'),
 	presRange: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? AND "end" >= ? AND start <= ? ORDER BY start'),
 	presLast: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? ORDER BY "end" DESC LIMIT 1'),
-	webGet: db.prepare('SELECT uuid, name FROM web_sessions WHERE token_hash = ?'),
-	webInsert: db.prepare('INSERT INTO web_sessions (token_hash, uuid, name, created, last_used) VALUES (?, ?, ?, ?, ?)'),
+	webGet: db.prepare('SELECT uuid, name, proven FROM web_sessions WHERE token_hash = ?'),
+	webInsert: db.prepare('INSERT INTO web_sessions (token_hash, uuid, name, created, last_used, proven) VALUES (?, ?, ?, ?, ?, ?)'),
+	// a message by this player that at least two mod users saw in game
+	witnessed: db.prepare('SELECT 1 FROM messages WHERE sender = ? COLLATE NOCASE AND sender_uuid = ? AND visible = 1 AND reporters >= 2 LIMIT 1'),
 	webTouch: db.prepare('UPDATE web_sessions SET last_used = ? WHERE token_hash = ?'),
 	webDelete: db.prepare('DELETE FROM web_sessions WHERE token_hash = ?'),
 	webLinked: db.prepare('SELECT 1 FROM web_sessions WHERE uuid = ? LIMIT 1'),
@@ -174,7 +176,7 @@ function worldFromHeader(h) {
 
 let telegram = { onMessage() {}, notifyOwner() {} };
 function broadcast(event, data) {
-	if (event === 'msg') telegram.onMessage(data);
+	if (event === 'msg' && accessMode === 'open') telegram.onMessage(data);
 	const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 	for (const res of sse) res.write(payload);
 }
@@ -420,7 +422,7 @@ function chatLogin(c, text, reporter) {
 		if (!p.done && !ADMIN_UUIDS.has(c.senderUuid.toLowerCase())) {
 			const st = userStatus(reporter.uuid);
 			if (st !== 'suspect' && st !== 'blocked') {
-				p.done = { uuid: c.senderUuid.toLowerCase(), name: c.sender };
+				p.done = { uuid: c.senderUuid.toLowerCase(), name: c.sender, proven: true };
 				log(`chat login: ${c.sender} (seen by ${reporter.name})`);
 			}
 		}
@@ -462,6 +464,54 @@ function isAdmin(req) {
 		crypto.timingSafeEqual(Buffer.from(h.slice(7)), Buffer.from(ADMIN_TOKEN))
 	);
 }
+
+// ---------- who may read the chat ----------
+// open: everyone, public API included. players: only logged-in accounts the site knows
+// played on the server. closed: nobody but admins. New messages are recorded in every mode.
+const ACCESS_MODES = ['open', 'players', 'closed'];
+const CLOSED_TEXT = 'Сайт на рассмотрении у администрации, подождите пожалуйста';
+let accessMode = ACCESS_MODES.includes(q.kvGet.get('access_mode')?.v) ? q.kvGet.get('access_mode').v : 'closed';
+// While the site is not open the mod only sends: no other worlds' chats, no mod count, no site hints.
+const feedOpen = () => accessMode === 'open';
+const SEEN_AGREE = 3; // reports of this mod user that other players' mods confirmed
+const seenCache = new Map(); // uuid -> { ok, at }
+
+/** True only with real proof that this account played on the server. */
+function seenOnServer(uuid, name) {
+	uuid = uuid.toLowerCase();
+	if (ADMIN_UUIDS.has(uuid)) return true;
+	const now = Date.now();
+	const c = seenCache.get(uuid);
+	if (c && now - c.at < (c.ok ? 3600_000 : 60_000)) return c.ok;
+	const u = q.trustGet.get(uuid);
+	let ok = false;
+	if (u?.status !== 'blocked' && u?.status !== 'suspect') {
+		ok = !!(u && (u.status === 'trusted' || u.agree >= SEEN_AGREE)) || !!q.witnessed.get(name, uuid);
+	}
+	seenCache.set(uuid, { ok, at: now });
+	return ok;
+}
+
+/** { ok, reason: 'closed' | 'login' | 'notseen' } */
+function readAccess(req) {
+	if (accessMode === 'open' || isAdmin(req)) return { ok: true };
+	if (accessMode === 'closed') return { ok: false, reason: 'closed' };
+	const w = webSession(req);
+	if (!w) return { ok: false, reason: 'login' };
+	if (userStatus(w.uuid) === 'blocked') return { ok: false, reason: 'notseen' };
+	if (!w.proven && !seenOnServer(w.uuid, w.name)) return { ok: false, reason: 'notseen' };
+	return { ok: true };
+}
+
+// everything that shows chat, players or stats
+const GATED = new Set(['/api/messages', '/api/top', '/api/stats', '/api/status', '/api/stream', '/api/export', '/api/me/stats', '/api/me/history']);
+
+const closedPage = (text) => `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>PepeChat</title><link rel="icon" href="/assets/icon.png"><link rel="stylesheet" href="/style.css">
+<style>body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;text-align:center}
+.closed-box{max-width:640px}.closed-box p{margin-top:calc(8 * var(--px));color:#fff;text-shadow:var(--px) var(--px) 0 #3f3f3f;font-size:calc(10 * var(--px));line-height:1.4}</style>
+</head><body><div class="closed-box"><h1 class="mc-title">PepeChat</h1><p>${text}</p></div></body></html>`;
 
 function range(url) {
 	const to = Math.min(+url.searchParams.get('to') || Date.now(), Date.now());
@@ -1133,7 +1183,7 @@ const server = http.createServer(async (req, res) => {
 					if (joins % LOGIN_HINT_EVERY === 0 && !q.webLinked.get(uuid)) loginHint = joins;
 				}
 				const latest = notifyVersion(uuid, version);
-				return send(res, 200, { token, latest, changelog: changelog(version, latest), standing: userStatus(uuid), loginHint, feed: feedWorlds(uuid).length > 0 });
+				return send(res, 200, { token, latest, changelog: changelog(version, latest), standing: userStatus(uuid), loginHint: feedOpen() ? loginHint : undefined, feed: feedOpen() && feedWorlds(uuid).length > 0 });
 			}
 			if (p === '/api/web/login') {
 				if (limited(ip, 'weblogin', 20, 600_000)) return send(res, 429, { error: 'slow down' });
@@ -1157,7 +1207,7 @@ const server = http.createServer(async (req, res) => {
 				pendingLogins.delete(n);
 				const token = crypto.randomBytes(32).toString('hex');
 				const now = Date.now();
-				q.webInsert.run(sha(token), pl.done.uuid, pl.done.name, now, now);
+				q.webInsert.run(sha(token), pl.done.uuid, pl.done.name, now, now, pl.done.proven ? 1 : 0);
 				log(`web login: ${pl.done.name}`);
 				return send(res, 200, { state: 'ok', name: pl.done.name }, {
 					'Set-Cookie': [
@@ -1178,6 +1228,19 @@ const server = http.createServer(async (req, res) => {
 				const t = cookies(req).pc_session;
 				if (t) q.webDelete.run(sha(t));
 				return send(res, 200, { ok: 1 }, { 'Set-Cookie': `pc_session=; Path=/; Max-Age=0${SECURE}` });
+			}
+			if (p === '/api/admin/access') {
+				if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
+				const body = await readJson(req, 1000);
+				if (!ACCESS_MODES.includes(body.mode)) return send(res, 400, { error: 'bad mode' });
+				accessMode = body.mode;
+				q.kvSet.run('access_mode', accessMode);
+				seenCache.clear();
+				// viewers reconnect and get checked again
+				for (const r of sse) r.end();
+				sse.clear();
+				log(`admin: access -> ${accessMode}`);
+				return send(res, 200, { mode: accessMode });
 			}
 			if (p === '/api/admin/status') {
 				if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
@@ -1203,11 +1266,13 @@ const server = http.createServer(async (req, res) => {
 			if (p === '/api/feed') {
 				const body = await readJson(req, 1000);
 				const after = Math.max(0, Math.floor(+body.after || 0));
-				if (!after || !feedWorlds(s.uuid).length) return send(res, 200, { last: q.lastMsgId.get()?.id || 0, messages: [] });
+				if (!after || !feedOpen() || !feedWorlds(s.uuid).length) return send(res, 200, { last: q.lastMsgId.get()?.id || 0, messages: [] });
 				const rows = q.feed.all(after, JSON.stringify(feedWorlds(s.uuid)), s.world || '');
 				return send(res, 200, { last: rows.length ? rows[rows.length - 1].id : after, messages: rows.map((r) => ({ id: r.id, world: r.world, text: r.text, json: r.json })) });
 			}
 			if (p === '/api/feed/worlds') {
+				// off while the site is not open: the mod answers "site not responding", no extra messages
+				if (!feedOpen()) return send(res, 503, { error: 'off' });
 				const body = await readJson(req, 2000);
 				const cur = feedWorlds(s.uuid);
 				if (body.all === true) saveFeedWorlds(s.uuid, q.allWorlds.all().map((w) => w.name));
@@ -1259,7 +1324,7 @@ const server = http.createServer(async (req, res) => {
 				let mods = 0;
 				const nowMs = Date.now();
 				for (const o of sessions.values()) if (o.world && o.world === s.world && nowMs - o.lastSeen < ONLINE_MS && userStatus(o.uuid) !== 'blocked') mods++;
-				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid, s.version), standing: userStatus(s.uuid), feed: feedWorlds(s.uuid).length > 0, mods });
+				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid, s.version), standing: userStatus(s.uuid), feed: feedOpen() && feedWorlds(s.uuid).length > 0, mods: feedOpen() ? mods : 0 });
 			}
 			if (p === '/api/bye') {
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
@@ -1274,7 +1339,15 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method');
 		// the public read API can be used from any site
-		if (PUBLIC_API.has(p)) res.setHeader('Access-Control-Allow-Origin', '*');
+		if (PUBLIC_API.has(p) && accessMode === 'open') res.setHeader('Access-Control-Allow-Origin', '*');
+		if (GATED.has(p)) {
+			const a = readAccess(req);
+			if (!a.ok) return send(res, 403, { error: a.reason === 'closed' ? CLOSED_TEXT : 'Чат видят только игроки PepeLand, вошедшие на сайте', access: a.reason });
+		}
+		if (p === '/api/access') {
+			const a = readAccess(req);
+			return send(res, 200, { mode: accessMode, ok: a.ok, reason: a.reason || null });
+		}
 		if (p === '/api/export') {
 			if (limited(ip, 'export', 20, 3600_000)) return send(res, 429, { error: 'Не больше 20 выгрузок в час' });
 			return exportHistory(url.searchParams, res);
@@ -1292,12 +1365,13 @@ const server = http.createServer(async (req, res) => {
 		if (p === '/api/status') return send(res, 200, buildStatus());
 		if (p === '/api/me') {
 			const w = webSession(req);
-			if (!w) return send(res, 200, { name: null, pending: pendingFor(req) });
+			const access = readAccess(req);
+			if (!w) return send(res, 200, { name: null, pending: pendingFor(req), access });
 			// The mod version is only trusted if the mod was seen after the latest release came out.
 			const u = q.userByUuid.get(w.uuid);
 			const published = Date.parse(release.published || '') || 0;
 			const upToDate = !!(u && release.version && u.version === release.version && u.last_seen >= published);
-			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, silentUpdates: !!u?.silent_updates, feedWorlds: u ? feedChoice(w.uuid) : null, hasMod: !!u, upToDate });
+			return send(res, 200, { name: w.name, uuid: w.uuid, admin: isAdmin(req), modVersion: u?.version || null, num: u?.num || null, silentUpdates: !!u?.silent_updates, feedWorlds: u ? feedChoice(w.uuid) : null, hasMod: !!u, upToDate, access });
 		}
 		if (p === '/api/me/stats') {
 			const w = webSession(req);
@@ -1357,6 +1431,11 @@ const server = http.createServer(async (req, res) => {
 		}
 		if (p === '/healthz') return send(res, 200, 'ok');
 
+		if (accessMode !== 'open' && !isAdmin(req)) {
+			const isApiPage = p === '/api' || p === '/api/' || p === '/api.html';
+			if (isApiPage) return send(res, 503, closedPage(accessMode === 'closed' ? CLOSED_TEXT : 'API временно выключено.'), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+			if (accessMode === 'closed' && (p === '/' || p === '/index.html')) return send(res, 503, closedPage(CLOSED_TEXT), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+		}
 		let file = p === '/' ? '/index.html' : p === '/admin' ? '/admin.html' : p === '/api' || p === '/api/' ? '/api.html' : p;
 		file = path.normalize(path.join(PUBLIC, file));
 		if (!file.startsWith(PUBLIC + path.sep)) return send(res, 404, 'not found');
@@ -1368,7 +1447,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 telegram = startTelegram({
-	token: process.env.TELEGRAM_TOKEN,
+	// TELEGRAM_DISABLED=1 turns the channel and the bot off completely
+	token: process.env.TELEGRAM_DISABLED === '1' ? '' : process.env.TELEGRAM_TOKEN,
+	isOpen: () => accessMode === 'open',
 	site: process.env.SITE_URL || 'https://pepechat.vadyanik.me',
 	log,
 	kv: { get: (k) => q.kvGet.get(k)?.v, set: (k, v) => q.kvSet.run(k, v) },

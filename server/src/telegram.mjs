@@ -8,7 +8,7 @@ const MAX_LEN = 3900;
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
-export function startTelegram({ token, site, log, kv, getStatus, getStats, getTop, search, emojiNames }) {
+export function startTelegram({ token, isOpen = () => true, site, log, kv, getStatus, getStats, getTop, search, emojiNames }) {
 	if (!token) return { onMessage() {}, notifyOwner() {} };
 	const owner = process.env.TELEGRAM_OWNER_ID || null;
 	let channel = process.env.TELEGRAM_CHANNEL || kv.get('tg_channel') || null;
@@ -200,7 +200,8 @@ export function startTelegram({ token, site, log, kv, getStatus, getStats, getTo
 		const arg = rest.join(' ');
 		let text;
 		let markup;
-		if (cmd === '/online') text = onlineText();
+		if (!isOpen()) text = 'Сайт на рассмотрении у администрации, подождите пожалуйста';
+		else if (cmd === '/online') text = onlineText();
 		else if (cmd === '/stats') text = statsText();
 		else if (cmd === '/top') text = topText(arg);
 		else if (cmd === '/search') text = searchText(arg);

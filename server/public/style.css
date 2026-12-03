@@ -542,3 +542,4 @@ a [data-tip] { cursor: pointer; }
 	.top-controls .mc-input { flex-basis: 100%; }
 	.search .mc-btn { min-width: 0; }
 }
+.empty.gate p { margin: calc(4 * var(--px)) 0; color: #fff; }

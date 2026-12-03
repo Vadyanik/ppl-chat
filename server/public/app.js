@@ -658,6 +658,7 @@ async function loadMe() {
 		account.admin = !!me.admin;
 		account.upToDate = !!me.upToDate;
 		account.pending = me.pending || null;
+		account.access = me.access || null;
 	} catch {}
 	$('btn-account').textContent = account.name || 'Войти';
 	$('btn-admin').hidden = !account.admin;
@@ -679,7 +680,9 @@ function startPoll() {
 				clearInterval(account.poll);
 				account.pending = null;
 				await loadMe();
+				if (account.access && account.access.ok && document.body.classList.contains('gated')) return location.reload();
 				renderAccount();
+				renderGate();
 			} else if (r.state === 'expired') {
 				clearInterval(account.poll);
 				account.pending = null;
@@ -1034,6 +1037,21 @@ async function catchUp() {
 	} catch {}
 }
 
+// ---------- access gate ----------
+// The chat is only for players the site knows were on the server; the server checks this too.
+function renderGate() {
+	const a = account.access;
+	if (!a || a.ok) return;
+	document.body.classList.add('gated');
+	$('loader').hidden = true;
+	let text;
+	if (a.reason === 'closed') text = '<p>Сайт на рассмотрении у администрации, подождите пожалуйста</p>';
+	else if (a.reason === 'login') text = '<p>Чат видят только игроки PepeLand.</p><p>Войди через свой Minecraft-аккаунт, чтобы его открыть.</p><p class="center"><a class="mc-btn" href="#account">Войти</a></p>';
+	else text = `<p>Ты вошёл как <span class="green">${esc(account.name || '')}</span>, но сайт ещё не видел тебя на сервере.</p>
+		<p>Поиграй на PepeLand с модом PepeChat или напиши что-нибудь в чат, когда рядом есть игрок с модом, и обнови страницу через пару минут.</p>`;
+	$('lines').innerHTML = `<div class="empty gate">${text}</div>`;
+}
+
 // ---------- boot ----------
 (async () => {
 	const [lang, , status] = await Promise.all([
@@ -1043,6 +1061,11 @@ async function catchUp() {
 	]);
 	setLang(lang);
 	await loadMe();
+	if (account.access && !account.access.ok) {
+		renderGate();
+		openFromHash();
+		return;
+	}
 	state.status = status;
 	renderStatus();
 	renderTabs();
