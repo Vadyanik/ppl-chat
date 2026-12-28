@@ -81,6 +81,7 @@ es.addEventListener('msg', e => console.log(JSON.parse(e.data).text));</pre>
 	<h2>Онлайн и статистика</h2>
 	<table>
 		<tr><td>/api/status</td><td>миры, кто в табе, сколько игроков с модом, сколько смотрят сайт</td></tr>
+		<tr><td>/api/online</td><td>онлайн каждого мира по часам за 60 дней (средний и максимум, <code>null</code> — никто не записывал) и рекорды, без ников</td></tr>
 		<tr><td>/api/stats</td><td>счётчики, сообщения по дням и часам, частые слова</td></tr>
 		<tr><td>/api/top</td><td>топ игроков по сообщениям: <code>period</code>=day|week|month|all, <code>chat</code>=all|g|local|w:Мир|from:Мир, <code>q</code></td></tr>
 		<tr><td>/api/version</td><td>последняя версия мода; <code>/download</code> всегда отдаёт свежий jar</td></tr>

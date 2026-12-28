@@ -69,6 +69,8 @@ export function openDb(dir) {
 			"end" INTEGER NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS presence_name ON presence(name_lc, "end");
+		CREATE INDEX IF NOT EXISTS presence_end ON presence("end", start);
+		CREATE INDEX IF NOT EXISTS presence_start ON presence(start);
 		-- browsers linked to a Minecraft account (token stored hashed)
 		CREATE TABLE IF NOT EXISTS web_sessions (
 			token_hash TEXT PRIMARY KEY,

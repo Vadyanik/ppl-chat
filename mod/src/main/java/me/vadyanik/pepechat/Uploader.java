@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class Uploader {
 	private static final long FLUSH_MS = 250;
 	private static final long PRESENCE_MS = 15_000;
+	/** How often the tab list is compared with what the site knows; changes are sent right away. */
+	private static final long ONLINE_CHECK_MS = 1_000;
 	private static final long PLAYERS_FULL_MS = 120_000;
 	private static final int MAX_QUEUE = 3000;
 
@@ -92,6 +94,10 @@ public final class Uploader {
 	private long lastPresence;
 	private long lastPlayersSent;
 	private int lastPlayersHash;
+	private long lastOnlineCheck;
+	private volatile java.util.Set<String> lastNames; // who the site thinks is online here
+	private volatile String lastNamesWorld;
+	private volatile boolean presenceInFlight;
 	private boolean flushing;
 
 	/** New connection to the server (not a switch between its worlds). */
@@ -113,6 +119,7 @@ public final class Uploader {
 		lastPresence = 0;
 		lastPlayersSent = 0;
 		lastPlayersHash = 0;
+		lastNames = null;
 	}
 
 	public void stop() {
@@ -147,9 +154,15 @@ public final class Uploader {
 			lastFlush = now;
 			flush();
 		}
-		if (now - lastPresence >= PRESENCE_MS && mc.getConnection() != null) {
-			lastPresence = now;
-			presence(mc.getConnection(), now);
+		if (!presenceInFlight && mc.getConnection() != null) {
+			if (now - lastPresence >= PRESENCE_MS) {
+				lastPresence = now;
+				lastOnlineCheck = now;
+				presence(mc.getConnection(), now);
+			} else if (now - lastOnlineCheck >= ONLINE_CHECK_MS) {
+				lastOnlineCheck = now;
+				onlineChanges(mc.getConnection(), now);
+			}
 		}
 		// once per connection, and again if it gets worse during the session
 		if (mc.player != null && !standing.equals(standingShown)) {
@@ -199,6 +212,9 @@ public final class Uploader {
 					throw new IllegalStateException("verify failed");
 				}
 				if (gen == generation.get()) {
+					// a new session on the site knows nothing about the tab list yet
+					lastPlayersHash = 0;
+					lastNames = null;
 					token = res.get("token").getAsString();
 					joinCounted = true;
 					readLatest(res);
@@ -294,6 +310,50 @@ public final class Uploader {
 	private final java.util.Map<java.util.UUID, String> skinCache = new java.util.HashMap<>();
 	private java.util.IdentityHashMap<Component, String> displayCache = new java.util.IdentityHashMap<>();
 
+	/** Game thread: when somebody joined or left this world, sends just the names, without waiting for the full list. */
+	private void onlineChanges(ClientPacketListener conn, long now) {
+		if (!Capture.settled(now)) {
+			return;
+		}
+		java.util.Set<String> names = new java.util.HashSet<>();
+		for (PlayerInfo info : conn.getListedOnlinePlayers()) {
+			names.add(info.getProfile().name());
+		}
+		String world = Capture.world();
+		if (names.isEmpty() || (names.equals(lastNames) && world.equals(lastNamesWorld))) {
+			return;
+		}
+		String header = Capture.tabHeader();
+		String footer = Capture.tabFooter();
+		int gen = generation.get();
+		String t = token;
+		presenceInFlight = true;
+		exec.execute(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("world", world);
+				body.addProperty("header", header);
+				body.addProperty("footer", footer);
+				body.addProperty("version", PepeChat.VERSION);
+				body.add("names", namesJson(names));
+				JsonObject res = post("/api/presence", body, t, gen);
+				if (res != null && gen == generation.get()) {
+					lastNames = names;
+					lastNamesWorld = world;
+					readLatest(res);
+				}
+			} finally {
+				presenceInFlight = false;
+			}
+		});
+	}
+
+	private static JsonArray namesJson(java.util.Set<String> names) {
+		JsonArray arr = new JsonArray();
+		names.forEach(arr::add);
+		return arr;
+	}
+
 	/** Game thread: only copies references, all real work happens on the uploader thread. */
 	private void presence(ClientPacketListener conn, long now) {
 		List<TabEntry> entries = new ArrayList<>();
@@ -303,55 +363,76 @@ public final class Uploader {
 		}
 		var ops = conn.registryAccess().createSerializationContext(JsonOps.INSTANCE);
 		String world = Capture.world();
+		boolean settled = Capture.settled(now);
 		String header = Capture.tabHeader();
 		String footer = Capture.tabFooter();
 		int gen = generation.get();
 		String t = token;
+		presenceInFlight = true;
 		exec.execute(() -> {
-			JsonObject body = new JsonObject();
-			if (world != null) {
-				body.addProperty("world", world);
-			}
-			body.addProperty("header", header);
-			body.addProperty("footer", footer);
-			body.addProperty("version", PepeChat.VERSION);
-			JsonArray players = new JsonArray();
-			var nextCache = new java.util.IdentityHashMap<Component, String>();
-			for (TabEntry e : entries) {
-				JsonObject p = new JsonObject();
-				p.addProperty("name", e.name());
-				p.addProperty("uuid", e.uuid().toString());
-				p.addProperty("order", e.order());
-				if (e.display() != null) {
-					String json = displayCache.get(e.display());
-					if (json == null) {
-						json = ComponentSerialization.CODEC.encodeStart(ops, e.display()).result().map(JsonElement::toString).orElse(null);
-					}
-					if (json != null) {
-						nextCache.put(e.display(), json);
-						p.addProperty("display", json);
-					}
+			try {
+				JsonObject body = new JsonObject();
+				if (world != null) {
+					body.addProperty("world", world);
 				}
-				String skin = skinCache.computeIfAbsent(e.uuid(), u -> skinUrl(e.props()));
-				if (skin != null && !skin.isEmpty()) {
-					p.addProperty("skin", skin);
+				body.addProperty("header", header);
+				body.addProperty("footer", footer);
+				body.addProperty("version", PepeChat.VERSION);
+				JsonArray players = new JsonArray();
+				var nextCache = new java.util.IdentityHashMap<Component, String>();
+				for (TabEntry e : entries) {
+					JsonObject p = new JsonObject();
+					p.addProperty("name", e.name());
+					p.addProperty("uuid", e.uuid().toString());
+					p.addProperty("order", e.order());
+					if (e.display() != null) {
+						String json = displayCache.get(e.display());
+						if (json == null) {
+							json = ComponentSerialization.CODEC.encodeStart(ops, e.display()).result().map(JsonElement::toString).orElse(null);
+						}
+						if (json != null) {
+							nextCache.put(e.display(), json);
+							p.addProperty("display", json);
+						}
+					}
+					String skin = skinCache.computeIfAbsent(e.uuid(), u -> skinUrl(e.props()));
+					if (skin != null && !skin.isEmpty()) {
+						p.addProperty("skin", skin);
+					}
+					players.add(p);
 				}
-				players.add(p);
-			}
-			displayCache = nextCache;
-			long at = System.currentTimeMillis();
-			int hash = players.toString().hashCode();
-			if (hash != lastPlayersHash || at - lastPlayersSent >= PLAYERS_FULL_MS) {
-				lastPlayersHash = hash;
-				lastPlayersSent = at;
-				body.add("players", players);
-			}
-			if (skinCache.size() > 5000) {
-				skinCache.clear();
-			}
-			JsonObject res = post("/api/presence", body, t, gen);
-			if (res != null) {
-				readLatest(res);
+				displayCache = nextCache;
+				long at = System.currentTimeMillis();
+				int hash = players.toString().hashCode();
+				boolean full = hash != lastPlayersHash || at - lastPlayersSent >= PLAYERS_FULL_MS;
+				if (full) {
+					body.add("players", players);
+				}
+				java.util.Set<String> names = new java.util.HashSet<>();
+				for (TabEntry e : entries) {
+					names.add(e.name());
+				}
+				if (settled && !names.isEmpty()) {
+					body.add("names", namesJson(names));
+				}
+				if (skinCache.size() > 5000) {
+					skinCache.clear();
+				}
+				JsonObject res = post("/api/presence", body, t, gen);
+				if (res != null && gen == generation.get()) {
+					// only now: a list that never arrived has to be sent again
+					if (full) {
+						lastPlayersHash = hash;
+						lastPlayersSent = at;
+					}
+					if (settled) {
+						lastNames = names;
+						lastNamesWorld = world;
+					}
+					readLatest(res);
+				}
+			} finally {
+				presenceInFlight = false;
 			}
 		});
 	}

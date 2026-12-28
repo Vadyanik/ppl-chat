@@ -1,5 +1,6 @@
 import { head } from './render.js';
 import { wname } from './names.js';
+import { renderOnline } from './online.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const num = (n) => new Intl.NumberFormat('ru-RU').format(n);
@@ -43,6 +44,8 @@ export async function renderStats(body, status) {
 		<h3>Активность по часам</h3>
 		<div class="chart" id="ch-hourly"></div>
 		<div class="hours wide"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
+		<h3>Онлайн</h3>
+		<div id="online-stats"><p class="center gray">Загрузка...</p></div>
 		<h3>Топ игроков по сообщениям</h3>
 		<div class="top-controls">
 			<button class="mc-btn" id="top-chat"></button>
@@ -59,6 +62,8 @@ export async function renderStats(body, status) {
 		<div class="words">${st.words.map(([w, n]) => `<span class="word" data-w="${esc(w)}">${esc(w)} <span class="gray">${num(n)}</span></span>`).join('')}</div>`;
 	body.textContent = '';
 	body.append(wrap);
+
+	renderOnline(wrap.querySelector('#online-stats'));
 
 	// daily
 	const days = Array.from({ length: st.days || 31 }, () => ({ global: 0, local: 0 }));

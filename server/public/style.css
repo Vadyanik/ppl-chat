@@ -543,3 +543,16 @@ a [data-tip] { cursor: pointer; }
 	.search .mc-btn { min-width: 0; }
 }
 .empty.gate p { margin: calc(4 * var(--px)) 0; color: #fff; }
+
+/* online over time */
+.online-now { min-height: calc(10 * var(--px)); margin: 0 0 calc(2 * var(--px)) !important; max-width: none !important; }
+.online-chart { gap: 1px; touch-action: pan-y; }
+.online-axis { display: flex; justify-content: space-between; margin-top: calc(2 * var(--px)); }
+.heat { display: grid; grid-template-columns: calc(16 * var(--px)) repeat(24, 1fr); gap: 2px; align-items: center; }
+.heat b { height: calc(10 * var(--px)); }
+.heat b:hover { box-shadow: 0 0 0 var(--px) #fff; }
+.heat em { font-style: normal; white-space: nowrap; width: 0; }
+.online-table { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0 calc(10 * var(--px)); background: rgba(0, 0, 0, .5); padding: calc(3 * var(--px)); }
+.online-table .v { text-align: right; }
+.online-table .v { white-space: nowrap; }
+@media (max-width: 700px) { .online-table { gap: 0 calc(4 * var(--px)); } }

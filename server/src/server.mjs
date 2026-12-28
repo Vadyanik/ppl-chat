@@ -86,6 +86,12 @@ const q = {
 	presExtend: db.prepare('UPDATE presence SET "end" = ?, name = ? WHERE id = ?'),
 	presRange: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? AND "end" >= ? AND start <= ? ORDER BY start'),
 	presLast: db.prepare('SELECT name, world, start, "end" FROM presence WHERE name_lc = ? ORDER BY "end" DESC LIMIT 1'),
+	presAt: db.prepare('SELECT name, world, start FROM presence WHERE "end" >= ? AND start <= ? ORDER BY start'),
+	presEvents: db.prepare(`SELECT start AS ts, name, world, 1 AS "join" FROM presence WHERE start BETWEEN $a AND $b
+		UNION ALL SELECT "end", name, world, 0 FROM presence WHERE "end" BETWEEN $a AND $b ORDER BY ts`),
+	presWorld: db.prepare('SELECT start, "end" FROM presence WHERE world = ? AND "end" > start ORDER BY start'),
+	covWorld: db.prepare('SELECT start, "end" FROM coverage WHERE world = ? AND "end" > start'),
+	covFirst: db.prepare('SELECT MIN(start) AS t FROM coverage'),
 	webGet: db.prepare('SELECT uuid, name, proven FROM web_sessions WHERE token_hash = ?'),
 	webInsert: db.prepare('INSERT INTO web_sessions (token_hash, uuid, name, created, last_used, proven) VALUES (?, ?, ?, ?, ?, ?)'),
 	// a message by this player that at least two mod users saw in game
@@ -505,7 +511,7 @@ function readAccess(req) {
 }
 
 // everything that shows chat, players or stats
-const GATED = new Set(['/api/messages', '/api/top', '/api/stats', '/api/status', '/api/stream', '/api/export', '/api/me/stats', '/api/me/history']);
+const GATED = new Set(['/api/messages', '/api/top', '/api/stats', '/api/online', '/api/status', '/api/stream', '/api/export', '/api/me/stats', '/api/me/history']);
 
 const closedPage = (text) => `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -528,46 +534,105 @@ setInterval(() => {
 // ---------- online history ----------
 // Open intervals are extended while observations keep coming; a gap longer than
 // HIST_GAP starts a new interval, so periods nobody watched stay visibly empty.
+//
+// Mods from 1.0.7 on send the names in the tab list within a second of any change ("exact"
+// reports). One such mod per world leads: a player missing from its list has left, and their
+// interval is closed at once. Older mods send a list every 15 s; those only extend intervals,
+// and are ignored while a world has a leader.
 const HIST_GAP = 75_000;
 const HIST_EVERY = 10_000;
+const LEAD_MS = 25_000; // a leader silent for this long is replaced
 const openCov = new Map(); // world -> { id, end }
-const openPres = new Map(); // name_lc|world -> { id, end }
-const lastHist = new Map(); // world -> ts
+const openPres = new Map(); // world -> Map(name_lc -> { id, end, name })
+const lastSaved = new Map(); // world -> ts of the last write of its open intervals
+const leaders = new Map(); // world -> { s, at }
 
-function observe(world, players, now) {
-	if ((lastHist.get(world) || 0) > now - HIST_EVERY) return;
-	lastHist.set(world, now);
+function leaderOf(world, now) {
+	const l = leaders.get(world);
+	if (l && (now - l.at > LEAD_MS || l.s.world !== world || userStatus(l.s.uuid) === 'suspect' || userStatus(l.s.uuid) === 'blocked')) {
+		leaders.delete(world);
+		return null;
+	}
+	return l || null;
+}
+
+function saveOpen(world, now) {
+	const c = openCov.get(world);
+	if (c) q.covExtend.run(c.end, c.id);
+	for (const o of openPres.get(world)?.values() || []) q.presExtend.run(o.end, o.name, o.id);
+	lastSaved.set(world, now);
+}
+
+function observe(s, world, names, exact, now) {
+	const lead = leaderOf(world, now);
+	if (exact && userStatus(s.uuid) === 'suspect') exact = false;
+	if (lead && lead.s !== s) return;
+	if (!exact && now - (lastSaved.get(world) || 0) < HIST_EVERY) return;
+	if (exact) leaders.set(world, { s, at: now });
+	if (!openPres.has(world)) openPres.set(world, new Map());
+	const open = openPres.get(world);
 	db.exec('BEGIN');
 	try {
 		const c = openCov.get(world);
-		if (c && now - c.end <= HIST_GAP) {
-			q.covExtend.run(now, c.id);
-			c.end = now;
-		} else {
-			const r = q.covInsert.run(world, now, now);
-			openCov.set(world, { id: Number(r.lastInsertRowid), end: now });
-		}
-		for (const p of players) {
-			const k = p.name.toLowerCase() + '|' + world;
-			const o = openPres.get(k);
+		if (c && now - c.end <= HIST_GAP) c.end = now;
+		else openCov.set(world, { id: Number(q.covInsert.run(world, now, now).lastInsertRowid), end: now });
+		const here = new Set();
+		for (const name of names) {
+			const lc = name.toLowerCase();
+			here.add(lc);
+			const o = open.get(lc);
 			if (o && now - o.end <= HIST_GAP) {
-				q.presExtend.run(now, p.name, o.id);
 				o.end = now;
+				o.name = name;
 			} else {
-				const r = q.presInsert.run(p.name, p.name.toLowerCase(), world, now, now);
-				openPres.set(k, { id: Number(r.lastInsertRowid), end: now });
+				if (o) q.presExtend.run(o.end, o.name, o.id);
+				open.set(lc, { id: Number(q.presInsert.run(name, lc, world, now, now).lastInsertRowid), end: now, name });
 			}
 		}
+		if (exact) {
+			for (const [lc, o] of open) {
+				if (here.has(lc)) continue;
+				// the same leader was watching all along, so they were here until this very change
+				if (lead) o.end = now;
+				q.presExtend.run(o.end, o.name, o.id);
+				open.delete(lc);
+			}
+		}
+		if (now - (lastSaved.get(world) || 0) >= HIST_EVERY) saveOpen(world, now);
 		db.exec('COMMIT');
 	} catch (e) {
 		db.exec('ROLLBACK');
+		// ids created in this transaction are gone: start over with fresh intervals
+		openPres.delete(world);
+		openCov.delete(world);
 		throw e;
 	}
 }
+
+/** The leader left the server: everybody was still there up to this moment. */
+function leaderGone(s, now) {
+	const l = s.world && leaderOf(s.world, now);
+	if (!l || l.s !== s) return;
+	leaders.delete(s.world);
+	const c = openCov.get(s.world);
+	if (c) c.end = now;
+	for (const o of openPres.get(s.world)?.values() || []) o.end = now;
+	saveOpen(s.world, now);
+}
 setInterval(() => {
 	const cut = Date.now() - HIST_GAP;
-	for (const [k, v] of openPres) if (v.end < cut) openPres.delete(k);
-	for (const [k, v] of openCov) if (v.end < cut) openCov.delete(k);
+	for (const [world, open] of openPres) {
+		for (const [lc, o] of open) {
+			if (o.end >= cut) continue;
+			q.presExtend.run(o.end, o.name, o.id);
+			open.delete(lc);
+		}
+	}
+	for (const [world, c] of openCov) {
+		if (c.end >= cut) continue;
+		q.covExtend.run(c.end, c.id);
+		openCov.delete(world);
+	}
 }, 60_000);
 
 function history(name, from, to) {
@@ -580,6 +645,99 @@ function history(name, from, to) {
 		coverage: q.covRange.all(from, to).map((r) => ({ world: r.world, start: r.start, end: r.end })),
 		worlds: q.allWorlds.all().map((w) => ({ name: w.name, first_seen: w.first_seen })),
 	};
+}
+
+/** Who was where at one moment, with the joins and leaves around it (admins only). */
+const AROUND = 10 * 60_000;
+function onlineAt(at) {
+	const now = Date.now();
+	at = Math.min(at, now);
+	const slack = now - at < 20_000 ? 20_000 : 0; // open intervals are written every few seconds
+	const cov = q.covRange.all(at - AROUND, at + AROUND);
+	const watched = new Set(cov.filter((c) => c.start <= at && at <= c.end + slack).map((c) => c.world));
+	const byWorld = new Map();
+	for (const r of q.presAt.all(at - slack, at)) {
+		if (!byWorld.has(r.world)) byWorld.set(r.world, new Map());
+		byWorld.get(r.world).set(r.name, r.start);
+	}
+	// everybody "appears" when recording starts and "vanishes" when it stops: those are not real events
+	const real = (e) => cov.some((c) => c.world === e.world && c.start + 3000 < e.ts && e.ts < c.end - 3000);
+	const events = q.presEvents.all({ a: at - AROUND, b: at + AROUND }).filter(real);
+	return {
+		at,
+		worlds: q.allWorlds.all().map((w) => ({
+			name: w.name,
+			watched: watched.has(w.name),
+			players: [...(byWorld.get(w.name) || [])].map(([name, since]) => ({ name, since })).sort((a, b) => a.name.localeCompare(b.name)),
+		})),
+		events: events.slice(-1000),
+	};
+}
+
+// Online per hour and records for every world, counts only. Hours watched for less than
+// five minutes are null: nobody knows how many players were there.
+const HOUR = 3600_000;
+let onlineCache = { at: 0, data: null }; // data: a promise, so simultaneous requests share one calculation
+function onlineStats() {
+	if (!onlineCache.data || Date.now() - onlineCache.at > 10 * 60_000) {
+		const data = countOnline();
+		onlineCache = { at: Date.now(), data };
+		data.catch(() => (onlineCache = { at: 0, data: null }));
+	}
+	return onlineCache.data;
+}
+async function countOnline() {
+	const now = Date.now();
+	const first = q.covFirst.get().t ?? now;
+	const start = Math.max(Math.floor(first / HOUR), Math.floor(now / HOUR) - 60 * 24) * HOUR;
+	const n = Math.floor(now / HOUR) - start / HOUR + 1;
+	const spread = (bins, a, b) => {
+		for (let t = Math.max(a, start); t < b; ) {
+			const i = Math.floor((t - start) / HOUR);
+			const e = Math.min(b, start + (i + 1) * HOUR);
+			bins[i] += e - t;
+			t = e;
+		}
+	};
+	const worlds = [];
+	for (const { name } of q.allWorlds.all()) {
+		await new Promise((r) => setImmediate(r)); // let other requests in between worlds
+		const cov = new Float64Array(n + 1), ms = new Float64Array(n + 1), max = new Int32Array(n + 1);
+		let watched = 0, played = 0;
+		for (const c of q.covWorld.all(name)) {
+			watched += c.end - c.start;
+			spread(cov, c.start, c.end);
+		}
+		if (!watched) continue;
+		const starts = [], ends = [];
+		for (const r of q.presWorld.all(name)) {
+			played += r.end - r.start;
+			spread(ms, r.start, r.end);
+			starts.push(r.start);
+			ends.push(r.end);
+		}
+		ends.sort((a, b) => a - b); // starts come sorted from the query
+		let cur = 0, peak = { n: 0, ts: null };
+		for (let i = 0, j = 0; i < starts.length; i++) {
+			while (j < ends.length && ends[j] <= starts[i]) {
+				cur--;
+				j++;
+			}
+			cur++;
+			if (cur > peak.n) peak = { n: cur, ts: starts[i] };
+			const h = Math.floor((starts[i] - start) / HOUR);
+			if (h >= 0 && cur > max[h]) max[h] = cur;
+		}
+		const avg = [], top = [];
+		for (let i = 0; i < n; i++) {
+			const known = cov[i] >= 5 * 60_000;
+			const a = known ? ms[i] / cov[i] : null;
+			avg.push(known ? Math.round(a * 10) / 10 : null);
+			top.push(known ? Math.max(max[i], Math.ceil(a - 0.05)) : null);
+		}
+		worlds.push({ name, hours: Math.round(watched / HOUR * 10) / 10, avg: Math.round((played / watched) * 10) / 10, peak, hourly: avg, hourlyMax: top });
+	}
+	return { start, step: HOUR, worlds };
 }
 
 // ---------- status ----------
@@ -787,7 +945,7 @@ function queryMessages(params, admin) {
 }
 
 // ---------- public export ----------
-const PUBLIC_API = new Set(['/api/changelog', '/api/messages', '/api/status', '/api/stats', '/api/top', '/api/version', '/api/emoji', '/api/stream', '/api/export']);
+const PUBLIC_API = new Set(['/api/changelog', '/api/messages', '/api/status', '/api/stats', '/api/online', '/api/top', '/api/version', '/api/emoji', '/api/stream', '/api/export']);
 const EXPORT_TYPES = {
 	jsonl: 'application/x-ndjson; charset=utf-8',
 	json: 'application/json; charset=utf-8',
@@ -1320,7 +1478,10 @@ const server = http.createServer(async (req, res) => {
 				}
 				s.version = str(body.version, 32) || s.version;
 				q.touchUser.run(s.lastSeen, 0, s.uuid);
-				if (s.world && s.playersAt) observe(s.world, s.players, s.lastSeen);
+				// without a world in this very report the list may already belong to the next world
+				const names = Array.isArray(body.names) ? [...new Set(body.names.slice(0, 500).map((x) => str(x, 20)).filter(Boolean))] : null;
+				if (w && names?.length) observe(s, w, names, true, s.lastSeen);
+				else if (w && s.playersAt) observe(s, w, s.players.map((x) => x.name), false, s.lastSeen);
 				// players with the mod in this world, shown in the in-game tab list
 				let mods = 0;
 				const nowMs = Date.now();
@@ -1328,6 +1489,7 @@ const server = http.createServer(async (req, res) => {
 				return send(res, 200, { ok: 1, latest: notifyVersion(s.uuid, s.version), standing: userStatus(s.uuid), feed: feedOpen() && feedWorlds(s.uuid).length > 0, mods: feedOpen() ? mods : 0 });
 			}
 			if (p === '/api/bye') {
+				leaderGone(s, Date.now());
 				for (const [k, v] of sessions) if (v === s) sessions.delete(k);
 				return send(res, 200, { ok: 1 });
 			}
@@ -1363,6 +1525,7 @@ const server = http.createServer(async (req, res) => {
 			return send(res, r.error ? 400 : 200, r);
 		}
 		if (p === '/api/stats') return send(res, 200, { ...stats(), hourly: hourly() });
+		if (p === '/api/online') return send(res, 200, await onlineStats());
 		if (p === '/api/status') return send(res, 200, buildStatus());
 		if (p === '/api/me') {
 			const w = webSession(req);
@@ -1384,6 +1547,10 @@ const server = http.createServer(async (req, res) => {
 			const w = webSession(req);
 			if (!w) return send(res, 401, { error: 'login' });
 			return send(res, 200, history(w.name, ...range(url)));
+		}
+		if (p === '/api/admin/online') {
+			if (!isAdmin(req)) return send(res, 401, { error: 'auth' });
+			return send(res, 200, onlineAt(+url.searchParams.get('at') || Date.now()));
 		}
 		if (p === '/api/admin/history') {
 			if (!isAdmin(req)) return send(res, 401, { error: 'auth' });

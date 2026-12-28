@@ -26,6 +26,14 @@
 	td .mc-btn { height: calc(12 * var(--px)); min-width: calc(70 * var(--px)); border-width: calc(2 * var(--px)); border-image-width: calc(2 * var(--px)); padding: 0 calc(3 * var(--px)); }
 	.legend-trust { margin-top: calc(6 * var(--px)); }
 	p { text-shadow: var(--px) var(--px) 0 var(--sh); }
+	.moment { margin: calc(8 * var(--px)) 0; background: rgba(0, 0, 0, .5); padding: calc(6 * var(--px)); }
+	.moment * { text-shadow: var(--px) var(--px) 0 var(--sh); }
+	.moment .mc-btn { min-width: 0; }
+	.moment-worlds { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(110 * var(--px)), 1fr)); gap: calc(6 * var(--px)); margin: calc(6 * var(--px)) 0; }
+	.moment-player { display: flex; align-items: center; gap: calc(2 * var(--px)); }
+	.moment-log { max-height: calc(120 * var(--px)); overflow-y: auto; }
+	.moment-mark { color: #ffff55; --sh: #3f3f15; }
+	.moment .row { display: flex; flex-wrap: wrap; gap: calc(4 * var(--px)); align-items: center; margin: calc(4 * var(--px)) 0; }
 </style>
 </head>
 <body>
@@ -41,6 +49,7 @@
 		<a class="mc-btn" href="/">На сайт</a>
 	</div>
 	<div id="hist" class="screen-body text" style="background:none;padding:0"></div>
+	<section class="moment" id="moment" hidden><h2 class="mc-title small">Кто был онлайн</h2></section>
 	<p id="msg" class="gray"></p>
 	<div class="scroll"><table id="table" hidden>
 		<thead><tr><th></th><th>Ник</th><th>Мир</th><th>Версия</th><th>Сообщений</th><th>Доверие</th><th>Статус</th><th>Был</th><th>Впервые</th></tr></thead>
@@ -51,9 +60,11 @@
 <script type="module">
 	import { head } from '/render.js';
 	import { renderHistory } from '/history.js';
+	import { mountMoment } from '/moment.js';
 	const $ = (id) => document.getElementById(id);
 	const fmt = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 	let token = '';
+	const auth = () => (token ? { Authorization: 'Bearer ' + token } : {});
 	try { token = localStorage.getItem('pepechat.admin') || ''; } catch {}
 
 	async function load() {
@@ -68,6 +79,10 @@
 		$('login').hidden = true;
 		$('hist-form').hidden = false;
 		$('table').hidden = false;
+		if ($('moment').hidden) {
+			$('moment').hidden = false;
+			mountMoment($('moment'), auth);
+		}
 		const online = users.filter((u) => u.online).length;
 		$('msg').className = 'gray';
 		$('msg').textContent = `Всего: ${users.length} · онлайн: ${online}`;

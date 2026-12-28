@@ -17,6 +17,7 @@ public final class Capture {
 	private static volatile String tabHeader = "";
 	private static volatile String tabFooter = "";
 	private static volatile String world = null;
+	private static volatile long worldSince; // when this world was entered
 
 	private Capture() {
 	}
@@ -58,6 +59,9 @@ public final class Capture {
 			w = parseWorld(tabFooter);
 		}
 		if (w != null) {
+			if (!w.equals(world)) {
+				worldSince = System.currentTimeMillis();
+			}
 			world = w;
 		}
 	}
@@ -78,6 +82,11 @@ public final class Capture {
 
 	public static String world() {
 		return world;
+	}
+
+	/** Right after a world switch the tab list is still being filled: not a picture of who is online yet. */
+	public static boolean settled(long now) {
+		return world != null && now - worldSince >= 2_000;
 	}
 
 	public static String tabHeader() {
